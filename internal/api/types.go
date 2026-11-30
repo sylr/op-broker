@@ -21,19 +21,31 @@ const MaxValueBytes = 8 << 20
 // refuse larger responses; servers never send them.
 const MaxResponseBytes = 16 << 20
 
-// accountAlias is the syntax of account aliases.
-var accountAlias = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+var (
+	// accountAlias is the syntax of account aliases.
+	accountAlias = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	// accountID is the syntax of 1Password account UUIDs. It does not
+	// overlap with aliases, which are lowercase.
+	accountID = regexp.MustCompile(`^[A-Z0-9]{26}$`)
+)
 
-// ValidAccount reports whether s is a well-formed account alias. Aliases are
-// names given to 1Password accounts in the opbd configuration; clients only
-// ever send aliases, never account IDs.
-func ValidAccount(s string) bool { return accountAlias.MatchString(s) }
+// ValidAlias reports whether s is a well-formed account alias. Aliases are
+// names given to 1Password accounts in the opbd configuration.
+func ValidAlias(s string) bool { return accountAlias.MatchString(s) }
+
+// ValidAccountID reports whether s is a well-formed 1Password account UUID.
+func ValidAccountID(s string) bool { return accountID.MatchString(s) }
+
+// ValidAccount reports whether s is a well-formed account name in a request:
+// an alias or an account UUID. Servers only accept those they are configured
+// with.
+func ValidAccount(s string) bool { return ValidAlias(s) || ValidAccountID(s) }
 
 // ResolveRequest is the body of POST /v1/resolve.
 type ResolveRequest struct {
 	Refs []string `json:"refs"`
-	// Account is the alias of the account to read from. Empty means the
-	// server's default account.
+	// Account is the alias or the UUID of the account to read from. Empty
+	// means the server's default account.
 	Account string `json:"account,omitempty"`
 }
 
@@ -67,7 +79,11 @@ type ErrorDetail struct {
 type Code string
 
 const (
-	CodeBadRequest       Code = "bad_request"
+	CodeBadRequest Code = "bad_request"
+	// CodeUnknownAccount is returned when the account named by a request is
+	// not configured on the server. Servers that predate accounts answer
+	// CodeBadRequest instead.
+	CodeUnknownAccount   Code = "unknown_account"
 	CodeDenied           Code = "denied"
 	CodeNotFound         Code = "not_found"
 	CodeUnsupportedValue Code = "unsupported_value"
@@ -82,7 +98,7 @@ const (
 // Status returns the HTTP status associated with the code.
 func (c Code) Status() int {
 	switch c {
-	case CodeBadRequest:
+	case CodeBadRequest, CodeUnknownAccount:
 		return http.StatusBadRequest
 	case CodeDenied:
 		return http.StatusForbidden
@@ -107,6 +123,8 @@ func (c Code) Message() string {
 	switch c {
 	case CodeBadRequest:
 		return "invalid request"
+	case CodeUnknownAccount:
+		return "unknown account"
 	case CodeDenied:
 		return "access denied"
 	case CodeNotFound:

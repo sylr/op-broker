@@ -182,23 +182,31 @@ func (s *Server) begin(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	return true
 }
 
-// resolveAccount returns the UUID of the account with alias, or of the
-// default account if alias is empty. It returns false if a response has
-// already been written. Unknown aliases are bad requests, whose response
-// does not tell which aliases exist.
-func (s *Server) resolveAccount(w http.ResponseWriter, e *event, alias string) (string, bool) {
-	alias = cmp.Or(alias, s.defaultAccount)
-	uuid, ok := s.accounts[alias]
-	if !ok {
-		// Only well-formed aliases are logged.
-		if api.ValidAccount(alias) {
-			e.account = alias
+// resolveAccount returns the UUID of the account named by name, an alias or
+// a configured account UUID, or of the default account if name is empty. It
+// returns false if a response has already been written. Unknown accounts
+// get CodeUnknownAccount, whose response does not tell which accounts exist.
+func (s *Server) resolveAccount(w http.ResponseWriter, e *event, name string) (string, bool) {
+	name = cmp.Or(name, s.defaultAccount)
+	alias, uuid := name, s.accounts[name]
+	if uuid == "" && api.ValidAccountID(name) {
+		for a, u := range s.accounts {
+			if u == name {
+				alias, uuid = a, u
+			}
 		}
-		s.audit(e, "error", api.CodeBadRequest)
-		writeError(w, api.CodeBadRequest, nil)
+	}
+	if uuid == "" {
+		// Only well-formed names are logged.
+		if api.ValidAccount(name) {
+			e.account = name
+		}
+		s.audit(e, "error", api.CodeUnknownAccount)
+		writeError(w, api.CodeUnknownAccount, nil)
 		return "", false
 	}
-	// Authorization uses e.account: it must be set to the resolved alias.
+	// Authorization and the audit log use e.account: it must be set to the
+	// alias, whichever name the request used.
 	e.account = alias
 	return uuid, true
 }

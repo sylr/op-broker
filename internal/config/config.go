@@ -9,7 +9,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -60,8 +59,6 @@ type Op struct {
 // LegacyAccount is the alias of the account configured with op.account.
 const LegacyAccount = "default"
 
-var accountUUID = regexp.MustCompile(`^[A-Z0-9]{26}$`)
-
 // normalizeAccounts validates the accounts and folds the legacy op.account
 // into Accounts and DefaultAccount.
 func (o *Op) normalizeAccounts() error {
@@ -69,7 +66,7 @@ func (o *Op) normalizeAccounts() error {
 		if len(o.Accounts) > 0 || o.DefaultAccount != "" {
 			return errors.New("op.account cannot be combined with op.accounts or op.default_account")
 		}
-		if !accountUUID.MatchString(o.Account) {
+		if !api.ValidAccountID(o.Account) {
 			return errors.New("op.account must be an account UUID (see `op account get --account <url>`)")
 		}
 		o.Accounts = map[string]string{LegacyAccount: o.Account}
@@ -81,10 +78,10 @@ func (o *Op) normalizeAccounts() error {
 	}
 	byUUID := make(map[string]string, len(o.Accounts))
 	for alias, uuid := range o.Accounts {
-		if !api.ValidAccount(alias) {
+		if !api.ValidAlias(alias) {
 			return fmt.Errorf("op.accounts: invalid alias %q: want lowercase letters, digits, _ and -, at most 32", alias)
 		}
-		if !accountUUID.MatchString(uuid) {
+		if !api.ValidAccountID(uuid) {
 			return fmt.Errorf("op.accounts.%s must be an account UUID (see `op account get --account <url>`)", alias)
 		}
 		if other, ok := byUUID[uuid]; ok {

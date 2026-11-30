@@ -112,19 +112,22 @@ func (g *globals) completeAccounts(_ *cobra.Command, _ []string, toComplete stri
 	return comps, cobra.ShellCompDirectiveNoFileComp
 }
 
-// completeBundles completes bundle names not in chosen. Once a chosen bundle
-// pins a context or an account, bundles pinned to another one are left out,
-// since they cannot be combined.
+// completeBundles completes bundle names not in chosen, leaving out those
+// that cannot be combined with them: once a chosen bundle pins a context,
+// bundles pinned to another context; once one pins an account, bundles not
+// pinned to that account; and once one pins no account, bundles that do.
 func (g *globals) completeBundles(chosen []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	cfg := g.completionConfig()
 	if cfg == nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	var pin client.Pin
+	unpinned := false // a chosen bundle pins no account
 	for _, name := range chosen {
 		if b, ok := cfg.Bundles[name]; ok {
 			pin.Context = cmp.Or(b.Context, pin.Context)
 			pin.Account = cmp.Or(b.Account, pin.Account)
+			unpinned = unpinned || b.Account == ""
 		}
 	}
 	var comps []cobra.Completion
@@ -134,7 +137,8 @@ func (g *globals) completeBundles(chosen []string, toComplete string) ([]cobra.C
 			continue
 		}
 		if pin.Context != "" && b.Context != "" && b.Context != pin.Context ||
-			pin.Account != "" && b.Account != "" && b.Account != pin.Account {
+			pin.Account != "" && b.Account != pin.Account ||
+			unpinned && b.Account != "" {
 			continue
 		}
 		var vars []string

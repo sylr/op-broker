@@ -229,22 +229,27 @@ bundles:
   `--allow-non-tailnet` or a different `--context` are errors, as is
   combining bundles pinned to different contexts.
 - **Accounts.** A broker can serve several 1Password accounts, named by the
-  aliases of its `op.accounts`. The account is the bundle's `account`, then
-  `--account`, then `$OPB_ACCOUNT`, then the context's `account`, and
-  otherwise the broker's default account. A bundle with an `account` always
-  uses it: a different `--account` is an error, as is combining bundles
-  pinned to different accounts. Like `broker`, a context's `account` only
+  aliases of its `op.accounts` or by their account UUIDs: an `.envrc` or
+  script written for `op --account <uuid>` works unchanged. Sign-in addresses
+  (`my.1password.com`) are not accepted. The account is the bundle's
+  `account`, then `--account`, then `$OPB_ACCOUNT`, then the context's
+  `account`, and otherwise the broker's default account. A bundle with an
+  `account` always uses it: a different `--account` is an error, as is
+  combining bundles pinned to different accounts, or a bundle pinned to an
+  account with one pinned to none. Like `broker`, a context's `account` only
   applies to its own server, and `$OPB_ACCOUNT` is ignored for bundles pinned
-  to a context. One command reads from one account: references have no
-  account part, so a template or env file resolves entirely in the selected
-  account. A bundle's `account` only covers the bundle's own references: if
-  `opb run` uses bundles pinned to an account, any other variable whose value
-  is a reference (from the shell environment or an `--env-file`) is an
-  error that names those variables, since it was written for another
-  account. Choose the account with `--account`, `$OPB_ACCOUNT` or the
-  context instead to read everything from it. An unknown alias is rejected
-  by the broker as an invalid request; `opb` adds that the alias may be
-  unknown or the broker may predate multi-account support.
+  to a context. One command reads from one account: references have no account
+  part, so a template or env file resolves entirely in the selected account. A
+  bundle's `account` only covers the bundle's own references: if `opb run`
+  uses bundles pinned to an account, any other variable whose value is a
+  reference (from the shell environment or an `--env-file`) is an error that
+  names those variables, since it was written for another account. Choose the
+  account with `--account`, `$OPB_ACCOUNT` or the context instead to read
+  everything from it. An account the broker is not configured with is rejected
+  with the error code `unknown_account`, and `opb` exits with status 4, as it
+  does for an `--account` or `$OPB_ACCOUNT` that is neither an alias nor a
+  UUID. A broker that predates multi-account support rejects any account as an
+  invalid request (status 1); `opb` then says so.
 
 ## Usage
 
@@ -268,7 +273,8 @@ opb --account personal read op://Private/wifi/password   # another account of th
 ```
 
 Exit status: `0` success, `1` error, `2` access denied, `3` 1Password locked,
-or approval not given in time on the Mac.
+or approval not given in time on the Mac, `4` unknown account (not an alias
+or account UUID, or not one the broker is configured with).
 
 ## Access rules
 

@@ -191,7 +191,7 @@ func TestAccount(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	for _, account := range []string{"", "personal"} {
+	for _, account := range []string{"", "personal", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"} {
 		bodies = nil
 		opts := loopback
 		opts.Account = account
@@ -208,13 +208,13 @@ func TestAccount(t *testing.T) {
 		for _, b := range bodies {
 			// Without an account, requests are those older servers accept:
 			// they reject unknown fields.
-			if got := strings.Contains(b, `"account"`); got != (account != "") || account != "" && !strings.Contains(b, `"account":"personal"`) {
+			if got := strings.Contains(b, `"account"`); got != (account != "") || account != "" && !strings.Contains(b, `"account":"`+account+`"`) {
 				t.Errorf("account %q: body %s", account, b)
 			}
 		}
 	}
 
-	for _, account := range []string{"Personal", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "a b", "-x"} {
+	for _, account := range []string{"Personal", "ABCDEFGHIJKLMNOPQRSTUVWXYz", "my.1password.com", "a b", "-x"} {
 		opts := loopback
 		opts.Account = account
 		if _, err := New(srv.URL, opts); err == nil {
@@ -223,29 +223,38 @@ func TestAccount(t *testing.T) {
 	}
 }
 
-func TestBadRequestAccountHint(t *testing.T) {
+func TestAccountErrors(t *testing.T) {
+	var code api.Code
 	var refs []string
+	requests := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(api.ErrorBody{Error: api.ErrorDetail{Code: api.CodeBadRequest, Message: api.CodeBadRequest.Message(), Refs: refs}})
+		requests++
+		w.WriteHeader(code.Status())
+		json.NewEncoder(w).Encode(api.ErrorBody{Error: api.ErrorDetail{Code: code, Message: code.Message(), Refs: refs}})
 	}))
 	defer srv.Close()
 
-	const hint = `unknown account alias "personal", or the broker predates multi-account support`
+	const (
+		unknownHint = `"personal" is neither an alias nor an account UUID configured on the broker`
+		oldHint     = "the broker may predate multi-account support"
+	)
 	tests := []struct {
 		name     string
+		code     api.Code
 		account  string
 		refs     []string
-		wantHint bool
+		wantHint string
 	}{
-		{"with account", "personal", nil, true},
-		{"without account", "", nil, false},
+		{"unknown account", api.CodeUnknownAccount, "personal", nil, unknownHint},
+		// Brokers that predate accounts reject the field.
+		{"old broker", api.CodeBadRequest, "personal", nil, oldHint},
+		{"bad request without account", api.CodeBadRequest, "", nil, ""},
 		// Invalid references are reported as such.
-		{"with account and bad refs", "personal", []string{"op://a/b/c"}, false},
+		{"with account and bad refs", api.CodeBadRequest, "personal", []string{"op://a/b/c"}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			refs = tt.refs
+			code, refs = tt.code, tt.refs
 			opts := loopback
 			opts.Account = tt.account
 			c, err := New(srv.URL, opts)
@@ -258,13 +267,33 @@ func TestBadRequestAccountHint(t *testing.T) {
 			} {
 				err := call()
 				ce, ok := errors.AsType[*Error](err)
-				if !ok || ce.Code != api.CodeBadRequest || ce.Status != http.StatusBadRequest {
-					t.Fatalf("error = %#v, want a bad_request *Error", err)
+				if !ok || ce.Code != tt.code || ce.Status != http.StatusBadRequest {
+					t.Fatalf("error = %#v, want a %s *Error", err, tt.code)
 				}
-				if got := strings.Contains(err.Error(), hint); got != tt.wantHint {
-					t.Fatalf("message %q: hint = %v, want %v", err, got, tt.wantHint)
+				if ce.Hint != tt.wantHint {
+					t.Fatalf("hint = %q, want %q", ce.Hint, tt.wantHint)
 				}
 			}
 		})
+	}
+
+	// Item names the server would reject are refused before sending, so
+	// that a bad request with an account does point at an old broker.
+	opts := loopback
+	opts.Account = "personal"
+	c, err := New(srv.URL, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests = 0
+	for _, vi := range [][2]string{{"a/b", "c"}, {"a", "b/c"}, {"", "c"}, {"a", "-"}, {"a", " b"}} {
+		if _, err := c.Item(context.Background(), vi[0], vi[1]); err == nil {
+			t.Errorf("Item(%q, %q) succeeded", vi[0], vi[1])
+		} else if _, ok := errors.AsType[*Error](err); ok {
+			t.Errorf("Item(%q, %q): server error %v", vi[0], vi[1], err)
+		}
+	}
+	if requests != 0 {
+		t.Fatalf("%d invalid item requests sent", requests)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sylr/op-broker/internal/api"
+	"github.com/sylr/op-broker/internal/ref"
 )
 
 const (
@@ -64,8 +65,8 @@ type Options struct {
 	// alone do not authenticate the broker: other networks use the same
 	// CGNAT range.
 	Verify Verifier
-	// Account is the alias of the server-side account every request reads
-	// from. Empty means the server's default account.
+	// Account is the alias or UUID of the server-side account every
+	// request reads from. Empty means the server's default account.
 	Account string
 }
 
@@ -166,6 +167,14 @@ func (c *Client) Resolve(ctx context.Context, refs []string) (map[string]string,
 
 // Item returns the JSON representation of a whole item.
 func (c *Client) Item(ctx context.Context, vault, item string) ([]byte, error) {
+	// Checked here, as the server does, so that a bad request with an
+	// account means a broker without accounts (see post).
+	if err := ref.ValidComponent(vault); err != nil {
+		return nil, fmt.Errorf("invalid vault %q: %w", vault, err)
+	}
+	if err := ref.ValidComponent(item); err != nil || item == "-" {
+		return nil, fmt.Errorf("invalid item %q", item)
+	}
 	return c.post(ctx, "/v1/item", api.ItemRequest{Vault: vault, Item: item, Account: c.account})
 }
 
@@ -199,11 +208,14 @@ func (c *Client) post(ctx context.Context, path string, reqBody any) ([]byte, er
 			return nil, fmt.Errorf("server returned %s", resp.Status)
 		}
 		e := &Error{Status: resp.StatusCode, Code: eb.Error.Code, Refs: eb.Error.Refs}
-		// The server answers an unknown alias with a generic bad request,
-		// and servers without multi-account support reject the account
-		// field the same way. Bad references are reported with Refs.
-		if e.Code == api.CodeBadRequest && len(e.Refs) == 0 && c.account != "" {
-			e.Hint = fmt.Sprintf("unknown account alias %q, or the broker predates multi-account support", c.account)
+		switch {
+		case e.Code == api.CodeUnknownAccount && c.account != "":
+			e.Hint = fmt.Sprintf("%q is neither an alias nor an account UUID configured on the broker", c.account)
+		case e.Code == api.CodeBadRequest && len(e.Refs) == 0 && c.account != "":
+			// Brokers without multi-account support reject the account
+			// field as a bad request. Requests are checked before they
+			// are sent, and bad references come with Refs.
+			e.Hint = "the broker may predate multi-account support"
 		}
 		return nil, e
 	}

@@ -24,11 +24,11 @@ request_timeout: 120s
 op:
   path: /opt/homebrew/bin/op
   # REQUIRED: the 1Password accounts to read from, as alias -> account UUID.
-  # Clients (opb --account) and rules (accounts:) only use the aliases:
-  # lowercase letters, digits, "_" and "-", at most 32 characters. Note that
-  # `op account list` shows your USER ID, not the account's: get the account
-  # UUID ("ID") with `op account get --account <sign-in address>`, e.g.
-  # `op account get --account my.1password.com`.
+  # Rules (accounts:) use the aliases, clients (opb --account) the aliases or
+  # the UUIDs. Aliases are lowercase letters, digits, "_" and "-", at most 32
+  # characters. Note that `op account list` shows your USER ID, not the
+  # account's: get the account UUID ("ID") with `op account get --account
+  # <sign-in address>`, e.g. `op account get --account my.1password.com`.
   accounts:
     work: XXXXXXXXXXXXXXXXXXXXXXXXXX
     personal: YYYYYYYYYYYYYYYYYYYYYYYYYY

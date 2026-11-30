@@ -555,15 +555,45 @@ func TestResolveOtherAccount(t *testing.T) {
 	}
 }
 
+// A configured account UUID names the same account as its alias: rules
+// and the audit log use the alias.
+func TestAccountByUUID(t *testing.T) {
+	h := newHarness(t)
+	if rec := h.do(t, "POST", "/v1/resolve", resolveBodyIn(personalUUID, "op://Dev/postgres/user")); rec.Code != http.StatusForbidden {
+		t.Fatalf("personal without grant: status = %d", rec.Code)
+	}
+	if !strings.Contains(h.logs.String(), `"account":"personal","refs":["op://Dev/postgres/user"],"decision":"deny"`) {
+		t.Fatalf("missing deny audit entry with the alias:\n%s", h.logs)
+	}
+
+	h.srv.SetPolicy(mustPolicy(t, policy.Rule{Principals: []string{"user:sylvain@formance.com"}, Accounts: []string{"personal"}, Read: []string{"op://Dev/**"}, Items: []string{"op://Dev/postgres"}}))
+	decodeValues(t, h.do(t, "POST", "/v1/resolve", resolveBodyIn(personalUUID, "op://Dev/postgres/user")))
+	if rec := h.do(t, "POST", "/v1/item", itemBodyIn(personalUUID, "Dev", "postgres")); rec.Code != http.StatusOK {
+		t.Fatalf("item: status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if want := []string{personalUUID, personalUUID}; !slices.Equal(h.runner.accounts, want) {
+		t.Fatalf("accounts = %v, want %v", h.runner.accounts, want)
+	}
+	if strings.Contains(h.logs.String(), personalUUID) {
+		t.Fatalf("audit log names the UUID rather than the alias:\n%s", h.logs)
+	}
+	// The grant on personal does not cover work, named by its UUID either.
+	if rec := h.do(t, "POST", "/v1/resolve", resolveBodyIn(workUUID, "op://Dev/postgres/user")); rec.Code != http.StatusForbidden {
+		t.Fatalf("work by UUID: status = %d", rec.Code)
+	}
+}
+
 func TestUnknownAccount(t *testing.T) {
-	for _, account := range []string{"home", "WORK", workUUID, "work ", "../work"} {
+	// Unconfigured aliases and UUIDs, and names that are neither: a UUID is
+	// uppercase, an alias lowercase.
+	for _, account := range []string{"home", "WORK", "AAAAAAAAAAAAAAAAAAAAAAAAAA", strings.ToLower(workUUID), "work ", "../work", "my.1password.com"} {
 		h := newHarness(t)
 		for path, body := range map[string]string{
 			"/v1/resolve": resolveBodyIn(account, "op://Dev/postgres/user"),
 			"/v1/item":    itemBodyIn(account, "Dev", "postgres"),
 		} {
 			rec := h.do(t, "POST", path, body)
-			if rec.Code != http.StatusBadRequest || decodeError(t, rec).Code != api.CodeBadRequest {
+			if rec.Code != http.StatusBadRequest || decodeError(t, rec).Code != api.CodeUnknownAccount {
 				t.Errorf("%s %q: status = %d, body = %s", path, account, rec.Code, rec.Body)
 			}
 			for alias := range testAccounts {

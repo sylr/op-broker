@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -25,6 +26,8 @@ func TestFailExitCodes(t *testing.T) {
 		{&client.Error{Code: api.CodeNotFound}, exitError},
 		{&client.Error{Code: api.CodeOpFailed}, exitError},
 		{&client.Error{Code: api.CodeBadRequest}, exitError},
+		{&client.Error{Code: api.CodeUnknownAccount}, exitUnknownAccount},
+		{fmt.Errorf("wrapped: %w", errInvalidAccount), exitUnknownAccount},
 		{errors.New("connection refused"), exitError},
 		{&usageError{&cobra.Command{Use: "x"}, errors.New("bad")}, exitError},
 		{nil, exitOK},
@@ -188,7 +191,10 @@ contexts:
 		{name: "bundle account with other --account", pin: client.Pin{Account: "team"}, flag: new("work"), wantErr: true},
 		{name: "bundle context ignores OPB_ACCOUNT", pin: client.Pin{Context: "home"}, env: map[string]string{"OPB_ACCOUNT": "shared"}, want: "personal"},
 		{name: "bundle context allows --account", pin: client.Pin{Context: "home"}, flag: new("work"), want: "work"},
+		{name: "account UUID", flag: new("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), want: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
 		{name: "invalid --account", flag: new("Work"), wantErr: true},
+		// op accepts sign-in addresses, opb does not.
+		{name: "invalid --account sign-in address", flag: new("my.1password.com"), wantErr: true},
 		{name: "invalid OPB_ACCOUNT", env: map[string]string{"OPB_ACCOUNT": "a b"}, wantErr: true},
 	}
 	for _, tt := range tests {
@@ -203,6 +209,10 @@ contexts:
 			got, err := g.settings(tt.pin)
 			if (err != nil) != tt.wantErr || got.account != tt.want {
 				t.Fatalf("settings(%+v) account = %q, %v; want %q, error %v", tt.pin, got.account, err, tt.want, tt.wantErr)
+			}
+			// Malformed accounts exit like unknown ones.
+			if got := errors.Is(err, errInvalidAccount); got != strings.HasPrefix(tt.name, "invalid") {
+				t.Fatalf("error %v: invalid account = %v", err, got)
 			}
 		})
 	}

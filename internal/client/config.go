@@ -34,9 +34,9 @@ type Context struct {
 	Server          string `yaml:"server"`
 	Broker          string `yaml:"broker"`
 	AllowNonTailnet bool   `yaml:"allow_non_tailnet"`
-	// Account is the alias, on this broker, of the account to read from
-	// when --account and OPB_ACCOUNT are not set. Empty means the broker's
-	// default account.
+	// Account is the alias or UUID, on this broker, of the account to read
+	// from when --account and OPB_ACCOUNT are not set. Empty means the
+	// broker's default account.
 	Account string `yaml:"account"`
 }
 
@@ -44,8 +44,8 @@ type Context struct {
 type Bundle struct {
 	// Context, if set, is the context the bundle's references resolve on.
 	Context string `yaml:"context"`
-	// Account, if set, is the alias of the account the bundle's references
-	// resolve in.
+	// Account, if set, is the alias or UUID of the account the bundle's
+	// references resolve in.
 	Account string        `yaml:"account"`
 	Env     []BundleEntry `yaml:"env"`
 }
@@ -251,8 +251,12 @@ func (c *Config) SelectContext(flagName, envName, pin string) (string, Context, 
 // BundleEnv returns the variables of the named bundles, in order, with the
 // references as values, and the context and account they pin, if any.
 // Bundles pinned to different contexts or accounts cannot be combined, since
-// one command talks to a single broker and reads from a single account.
+// one command talks to a single broker and reads from a single account. Nor
+// can bundles pinned to an account be combined with bundles that are not:
+// the latter were written for whatever account the command would otherwise
+// use, and the same vault names exist in every account.
 func (c *Config) BundleEnv(names []string) (vars []EnvVar, pin Pin, err error) {
+	var pinned, unpinned string // a bundle with and one without an account
 	for _, name := range names {
 		b, ok := c.Bundles[name]
 		if !ok {
@@ -269,6 +273,12 @@ func (c *Config) BundleEnv(names []string) (vars []EnvVar, pin Pin, err error) {
 				return nil, Pin{}, fmt.Errorf("bundle %q uses account %q but another bundle uses %q", name, b.Account, pin.Account)
 			}
 			pin.Account = b.Account
+			pinned = cmp.Or(pinned, name)
+		} else {
+			unpinned = cmp.Or(unpinned, name)
+		}
+		if pinned != "" && unpinned != "" {
+			return nil, Pin{}, fmt.Errorf("bundle %q uses account %q but bundle %q uses none: pin both to the account, or choose it with --account instead", pinned, pin.Account, unpinned)
 		}
 		for _, e := range b.Env {
 			vars = append(vars, EnvVar{Key: e.Name, Value: e.Ref})

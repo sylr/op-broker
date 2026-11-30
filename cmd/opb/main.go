@@ -38,11 +38,13 @@ that context: OPB_SERVER, OPB_BROKER, OPB_ALLOW_NON_TAILNET and OPB_ACCOUNT
 are ignored, and --server, --broker, --allow-non-tailnet or another --context
 are errors. Without a context or override, the server is ` + client.DefaultServer + `.
 
-The account (an alias defined by the server, which reads from its default
-account otherwise) is the one pinned by the bundles in use, then --account,
-then $OPB_ACCOUNT, then the context's account. Like its broker, a context's
-account only applies to its own server. A bundle pinned to an account always
-uses it: another --account is an error. One command reads from one account.
+The account, an alias defined by the server or an account UUID it is
+configured with, is the one pinned by the bundles in use, then --account,
+then $OPB_ACCOUNT, then the context's account, and otherwise the server's
+default account. Like its broker, a context's account only applies to its
+own server. A bundle pinned to an account always
+uses it: another --account is an error, as is combining it with a bundle
+pinned to another account or to none. One command reads from one account.
 
 Before sending anything, the client asks the local Tailscale daemon who owns
 the server address and requires it to be the expected broker identity:
@@ -52,14 +54,21 @@ machine; tagged machines must set one. --allow-non-tailnet disables this
 check and the tailnet address restriction; use it only for testing.
 
 Exit status: 0 success, 1 error, 2 access denied, 3 1Password locked,
-approval pending or not given in time on the server.`
+approval pending or not given in time on the server, 4 unknown account: not
+an alias or account UUID, or not one the server is configured with.`
 
 const (
 	exitOK = iota
 	exitError
 	exitDenied
 	exitLocked
+	exitUnknownAccount
 )
+
+// errInvalidAccount is returned for an --account or $OPB_ACCOUNT that is
+// neither an alias nor an account UUID: like an account the server does not
+// know, it exits with exitUnknownAccount.
+var errInvalidAccount = errors.New("invalid account")
 
 // maxTemplateBytes bounds the size of an inject template.
 const maxTemplateBytes = 16 << 20
@@ -136,7 +145,7 @@ func newRootCmd(g *globals) *cobra.Command {
 	pf.StringVar(&g.server, "server", "", "opbd server URL")
 	pf.StringVar(&g.broker, "broker", "", "expected tailnet identity of the server: user:<login>, tag:<name> or node:<stable-id> (default: untagged node of this machine's owner)")
 	pf.BoolVar(&g.allowNonTailnet, "allow-non-tailnet", false, "INSECURE, for testing: connect to any address and skip broker verification")
-	pf.StringVar(&g.account, "account", "", "alias of the server-side account to read from (default: the server's default account)")
+	pf.StringVar(&g.account, "account", "", "alias or UUID of the server-side account to read from (default: the server's default account)")
 	_ = root.MarkPersistentFlagFilename("config", "yaml", "yml")
 	_ = root.RegisterFlagCompletionFunc("context", g.completeContexts)
 	_ = root.RegisterFlagCompletionFunc("server", g.completeServers)
@@ -297,7 +306,7 @@ func (g *globals) selectAccount(pin client.Pin, contextAccount string) (string, 
 		account = contextAccount
 	}
 	if account != "" && !api.ValidAccount(account) {
-		return "", fmt.Errorf("invalid account %q", account)
+		return "", fmt.Errorf("%w %q: want an alias or an account UUID", errInvalidAccount, account)
 	}
 	return account, nil
 }
@@ -726,7 +735,12 @@ func fail(err error) int {
 			return exitDenied
 		case api.CodeOpLocked, api.CodeTimeout:
 			return exitLocked
+		case api.CodeUnknownAccount:
+			return exitUnknownAccount
 		}
+	}
+	if errors.Is(err, errInvalidAccount) {
+		return exitUnknownAccount
 	}
 	return exitError
 }

@@ -82,7 +82,7 @@ func TestParseConfigErrors(t *testing.T) {
 		{"duplicate env name", "bundles:\n  b:\n    env: [{name: A, ref: op://V/i/f}, {name: A, ref: op://V/i/g}]\n"},
 		{"second document", "contexts: {}\n---\ncurrent_context: x\n"},
 		{"bad context account", "contexts:\n  a:\n    server: x\n    account: Work\n"},
-		{"context account UUID", "contexts:\n  a:\n    server: x\n    account: ABCDEFGHIJKLMNOPQRSTUVWXYZ\n"},
+		{"context account sign-in address", "contexts:\n  a:\n    server: x\n    account: my.1password.com\n"},
 		{"bad bundle account", "bundles:\n  b:\n    account: 'work account'\n    env: [{name: A, ref: op://V/i/f}]\n"},
 	}
 	for _, tt := range tests {
@@ -173,11 +173,17 @@ bundles:
   theirs:
     account: work
     env: [{name: D, ref: op://V/i/d}]
+  by-uuid:
+    account: ABCDEFGHIJKLMNOPQRSTUVWXYZ
+    env: [{name: E, ref: op://V/i/e}]
 `)
+	if got := cfg.Bundles["by-uuid"].Account; got != "ABCDEFGHIJKLMNOPQRSTUVWXYZ" {
+		t.Fatalf("bundle account = %q", got)
+	}
 	if got := cfg.Contexts["home"].Account; got != "personal" {
 		t.Fatalf("context account = %q", got)
 	}
-	_, pin, err := cfg.BundleEnv([]string{"db", "mine", "mine-too"})
+	_, pin, err := cfg.BundleEnv([]string{"mine", "mine-too"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +192,14 @@ bundles:
 	}
 	if _, _, err := cfg.BundleEnv([]string{"mine", "theirs"}); err == nil {
 		t.Fatal("bundles pinned to different accounts were combined")
+	}
+	// An unpinned bundle's references were written for another account,
+	// whichever comes first.
+	for _, names := range [][]string{{"db", "mine"}, {"mine", "db"}, {"mine", "mine-too", "db"}} {
+		_, _, err := cfg.BundleEnv(names)
+		if err == nil || !strings.Contains(err.Error(), `bundle "mine" uses account "personal" but bundle "db" uses none`) {
+			t.Fatalf("%q: %v, want a mixed-pin error", names, err)
+		}
 	}
 }
 

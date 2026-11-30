@@ -19,8 +19,8 @@ contexts:
     # node:<stable-id>. Optional on your own untagged machines (the default is
     # an untagged node owned by the same user); required on tagged machines.
     broker: user:<you@example.com>
-    # Optional: alias, in the broker's op.accounts, of the account to read
-    # from when neither --account nor $OPB_ACCOUNT is set. Default: the
+    # Optional: alias, in the broker's op.accounts, or UUID of the account to
+    # read from when neither --account nor $OPB_ACCOUNT is set. Default: the
     # broker's default account. Like broker, it only applies to this
     # context's own server.
     account: personal
@@ -41,9 +41,10 @@ bundles:
 
   home-assistant:
     # Optional: always resolve this bundle in this account (an alias of the
-    # broker), whatever --account, $OPB_ACCOUNT or the context say. A
-    # different --account is an error, as is combining bundles pinned to
-    # different accounts: one command reads from one account.
+    # broker, or the account UUID), whatever --account, $OPB_ACCOUNT or the
+    # context say. A different --account is an error, as is combining bundles
+    # pinned to different accounts, or with bundles pinned to none: one
+    # command reads from one account.
     account: personal
     env:
     - name: HASS_TOKEN

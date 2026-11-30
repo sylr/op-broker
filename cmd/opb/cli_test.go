@@ -104,15 +104,16 @@ func TestCompletion(t *testing.T) {
 		want []string
 	}{
 		{[]string{"env", ""}, []string{"aws", "aws-ro", "db", "mine", "other", "team"}},
-		// aws pins context work: bundles pinned elsewhere cannot be added.
-		{[]string{"env", "aws", ""}, []string{"aws-ro", "db", "mine", "team"}},
-		// mine pins account personal: bundles pinned to another account
-		// cannot be added.
-		{[]string{"env", "mine", ""}, []string{"aws", "aws-ro", "db", "other"}},
+		// aws pins context work and no account: bundles pinned to another
+		// context or to an account cannot be added.
+		{[]string{"env", "aws", ""}, []string{"aws-ro", "db"}},
+		// mine pins account personal: bundles pinned to another account or
+		// to none cannot be added.
+		{[]string{"env", "mine", ""}, nil},
 		{[]string{"--account", ""}, []string{"personal", "team"}},
 		{[]string{"--account", "t"}, []string{"team"}},
 		{[]string{"env", "a"}, []string{"aws", "aws-ro"}},
-		{[]string{"run", "--bundle", "aws", "--bundle", ""}, []string{"aws-ro", "db", "mine", "team"}},
+		{[]string{"run", "--bundle", "aws", "--bundle", ""}, []string{"aws-ro", "db"}},
 		{[]string{"context", "use", ""}, []string{"home", "work"}},
 		{[]string{"context", "show", "w"}, []string{"work"}},
 		{[]string{"context", "use", "work", ""}, nil},
