@@ -2,7 +2,7 @@
   description = "Resolve 1Password op:// references over Tailscale";
 
   inputs = {
-    nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
+    nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2611";
   };
 
   outputs = { self, nixpkgs }:
