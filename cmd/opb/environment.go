@@ -26,10 +26,11 @@ func newEnvironmentCmd(g *globals) *cobra.Command {
 		Args:              usageArgs(cobra.NoArgs),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := g.connect(client.Pin{})
+			c, err := g.connect(cmd.Context(), client.Pin{})
 			if err != nil {
 				return err
 			}
+			defer c.Close()
 			envs, err := c.Environments(cmd.Context())
 			if err != nil {
 				return err
@@ -48,10 +49,11 @@ func newEnvironmentCmd(g *globals) *cobra.Command {
 			if !reveal {
 				return &usageError{cmd, errors.New("--reveal is required")}
 			}
-			c, err := g.connect(client.Pin{})
+			c, err := g.connect(cmd.Context(), client.Pin{})
 			if err != nil {
 				return err
 			}
+			defer c.Close()
 			secrets, err := c.EnvironmentSecrets(cmd.Context(), args[0])
 			if err != nil {
 				return err

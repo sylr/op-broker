@@ -59,6 +59,7 @@ type Server struct {
 	requestTimeout time.Duration
 	policy         atomic.Pointer[policy.Policy]
 	mux            *http.ServeMux
+	prefix         string
 	inflight       chan struct{}
 }
 
@@ -79,14 +80,17 @@ func New(cfg Config) *Server {
 		s.hosts[normalizeHost(h)] = true
 	}
 	s.policy.Store(cfg.Policy)
+	if cfg.Policy.Private() {
+		s.prefix = api.PrivatePrefix
+	}
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, "ok\n")
 	})
-	s.mux.HandleFunc("POST /v1/resolve", s.handleResolve)
-	s.mux.HandleFunc("POST /v1/item", s.handleItem)
-	s.mux.HandleFunc("POST /v1/environments/list", s.handleEnvironmentList)
-	s.mux.HandleFunc("POST /v1/environments/secrets", s.handleEnvironmentSecrets)
+	s.mux.HandleFunc("POST "+s.prefix+"/v1/resolve", s.handleResolve)
+	s.mux.HandleFunc("POST "+s.prefix+"/v1/item", s.handleItem)
+	s.mux.HandleFunc("POST "+s.prefix+"/v1/environments/list", s.handleEnvironmentList)
+	s.mux.HandleFunc("POST "+s.prefix+"/v1/environments/secrets", s.handleEnvironmentSecrets)
 	return s
 }
 
@@ -110,7 +114,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, api.CodeBadRequest, nil)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/") {
+	if s.prefix != "" && r.TLS == nil {
+		writeError(w, api.CodeDenied, nil)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, s.prefix+"/v1/") {
 		select {
 		case s.inflight <- struct{}{}:
 			defer func() { <-s.inflight }()
@@ -133,6 +141,7 @@ type event struct {
 	start   time.Time
 	remote  string
 	id      policy.Identity
+	policy  *policy.Policy
 	op      string
 	account string // alias
 	refs    []string
@@ -171,6 +180,13 @@ func (s *Server) begin(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		return false
 	}
 	e.id = id
+	// Enrollment and resource checks must use the same policy across reloads.
+	e.policy = s.policy.Load()
+	if e.policy.Private() != (s.prefix != "") || !e.policy.Admits(id) {
+		s.audit(e, "deny", api.CodeDenied)
+		writeError(w, api.CodeDenied, nil)
+		return false
+	}
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		s.audit(e, "error", api.CodeBadRequest)
 		writeError(w, api.CodeBadRequest, nil)
@@ -261,7 +277,7 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Authorize every ref before running anything.
-	pol := s.policy.Load()
+	pol := e.policy
 	deniedCanonical := make(map[string]bool)
 	for c, parsed := range byCanonical {
 		if !pol.AllowField(e.id, e.account, parsed) {
@@ -346,7 +362,7 @@ func (s *Server) handleItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.refs = []string{"op://" + req.Vault + "/" + req.Item}
-	if !s.policy.Load().AllowItem(e.id, e.account, req.Vault, req.Item) {
+	if !e.policy.AllowItem(e.id, e.account, req.Vault, req.Item) {
 		s.audit(e, "deny", api.CodeDenied)
 		writeError(w, api.CodeDenied, e.refs)
 		return

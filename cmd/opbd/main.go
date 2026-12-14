@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,12 +16,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 
 	"github.com/sylr/op-broker/internal/config"
@@ -101,7 +104,16 @@ func run(configPath string, verbose bool) error {
 		UserLogf: userLogf(logger, os.Stderr, cfg.LogFile != ""),
 		Logf:     func(string, ...any) {},
 	}
-	if verbose {
+	if cfg.PrivateNodes != nil {
+		// A first-login URL belongs on the operator's terminal, never in the audit log.
+		ts.UserLogf = func(format string, args ...any) {
+			tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
+			if err == nil {
+				defer tty.Close()
+				fmt.Fprintln(tty, fmt.Sprintf(format, args...))
+			}
+		}
+	} else if verbose {
 		ts.Logf = func(format string, args ...any) {
 			logger.Debug(fmt.Sprintf(format, args...), slog.String("component", "tsnet"))
 		}
@@ -141,6 +153,15 @@ func run(configPath string, verbose bool) error {
 		hosts = append(hosts, ip.String())
 	}
 
+	if nodes := cfg.PrivateNodes; nodes != nil {
+		tc, err := privateTLS(nodes.ServerName, status, lc.GetCertificate)
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		ln = tls.NewListener(ln, tc)
+		hosts = []string{nodes.ServerName}
+	}
 	srv := server.New(server.Config{
 		WhoIs:          tsWhoIs{lc},
 		Policy:         pol,
@@ -172,7 +193,7 @@ func run(configPath string, verbose bool) error {
 			if err := out.Reopen(); err != nil {
 				logger.Error("reopening log", slog.String("error", err.Error()))
 			}
-			newPol, err := reloadPolicy(configPath, cfg.Op)
+			newPol, err := reloadPolicy(configPath, cfg)
 			if err != nil {
 				logger.Error("reloading config, keeping previous rules", slog.String("error", err.Error()))
 				continue
@@ -203,16 +224,38 @@ func run(configPath string, verbose bool) error {
 	return nil
 }
 
+// Use this node's LocalAPI directly so WhoIs sees the original caller.
+// Acquire the first certificate outside the HTTP server's handshake timeout.
+func privateTLS(name string, status *ipnstate.Status, get func(*tls.ClientHelloInfo) (*tls.Certificate, error)) (*tls.Config, error) {
+	if status.Self == nil || strings.TrimSuffix(status.Self.DNSName, ".") != name || !slices.Contains(status.CertDomains, name) {
+		return nil, errors.New("private_nodes.server_name must be this node's MagicDNS name with tailnet HTTPS enabled")
+	}
+	if _, err := get(&tls.ClientHelloInfo{ServerName: name}); err != nil {
+		return nil, fmt.Errorf("obtaining Tailscale certificate: %w", err)
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if hello.ServerName != name {
+			return nil, errors.New("unexpected TLS server name")
+		}
+		return get(hello)
+	}}, nil
+}
+
 // reloadPolicy loads the rules of the configuration at path. They are
 // compiled against the accounts of that file, which must therefore be those
 // running: accounts only change on restart.
-func reloadPolicy(path string, running config.Op) (*policy.Policy, error) {
+func reloadPolicy(path string, running *config.Config) (*policy.Policy, error) {
 	cfg, pol, err := config.Load(path)
 	if err != nil {
 		return nil, err
 	}
-	if !maps.Equal(cfg.Op.Accounts, running.Accounts) || cfg.Op.DefaultAccount != running.DefaultAccount {
+	if !maps.Equal(cfg.Op.Accounts, running.Op.Accounts) || cfg.Op.DefaultAccount != running.Op.DefaultAccount {
 		return nil, errors.New("op accounts changed: restart opbd to apply them")
+	}
+	if (cfg.PrivateNodes == nil) != (running.PrivateNodes == nil) ||
+		cfg.PrivateNodes != nil && (cfg.PrivateNodes.ServerName != running.PrivateNodes.ServerName ||
+			cfg.Listen != running.Listen || cfg.Hostname != running.Hostname || cfg.StateDir != running.StateDir) {
+		return nil, errors.New("private listener changed: restart opbd")
 	}
 	return pol, nil
 }
@@ -245,6 +288,7 @@ func (w tsWhoIs) WhoIs(ctx context.Context, remoteAddr string) (policy.Identity,
 	}
 	id := policy.Identity{
 		StableID: string(res.Node.StableID),
+		Expired:  res.Node.Expired || (!res.Node.KeyExpiry.IsZero() && !res.Node.KeyExpiry.After(time.Now())),
 		NodeName: res.Node.ComputedName,
 		Tags:     res.Node.Tags,
 	}

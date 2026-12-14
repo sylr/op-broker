@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tailscale.com/ipn/ipnstate"
 
 	"github.com/sylr/op-broker/internal/config"
 )
@@ -51,7 +54,7 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	running := cfg.Op
+	running := cfg
 
 	if _, err := reloadPolicy(path, running); err != nil {
 		t.Fatalf("unchanged accounts: %v", err)
@@ -90,7 +93,7 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	running := cfg.Op
+	running := cfg
 
 	accepted := map[string]string{
 		"unchanged": legacy,
@@ -175,5 +178,56 @@ func TestCheckExecutable(t *testing.T) {
 		if err := checkExecutable(p); err == nil {
 			t.Errorf("%s accepted", p)
 		}
+	}
+}
+
+func TestPrivateReload(t *testing.T) {
+	const base = "op:\n  account: ABCDEFGHIJKLMNOPQRSTUVWXYZ\nrules: []\n"
+	const nodes = "private_nodes: {server_name: demo.example.ts.net, clients: [nA]}\n"
+	cfg, _, err := config.Parse([]byte(base + nodes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, s := range []string{"", strings.Replace(nodes, "demo.", "other.", 1), nodes + "listen: ':8443'\n", strings.Replace(nodes, "[nA]", "[nB]", 1)} {
+		if err := os.WriteFile(path, []byte(base+s), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := reloadPolicy(path, cfg)
+		if (err == nil) != strings.Contains(s, "[nB]") {
+			t.Errorf("reload %q: %v", s, err)
+		}
+	}
+}
+
+func TestPrivateCertificate(t *testing.T) {
+	const name = "broker.example.ts.net"
+	st := &ipnstate.Status{Self: &ipnstate.PeerStatus{DNSName: name + "."}}
+	calls := 0
+	get := func(hi *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		calls++
+		if hi.ServerName != name {
+			t.Fatal("requested a foreign certificate")
+		}
+		return &tls.Certificate{}, nil
+	}
+	if _, err := privateTLS(name, st, get); err == nil || calls != 0 {
+		t.Fatal("allowed disabled HTTPS")
+	}
+	st.CertDomains = []string{name, "other.example.ts.net"}
+	if _, err := privateTLS("other.example.ts.net", st, get); err == nil || calls != 0 {
+		t.Fatal("wrong node accepted")
+	}
+	tc, err := privateTLS(name, st, get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sni := range []string{"", "other.example.ts.net"} {
+		if _, err := tc.GetCertificate(&tls.ClientHelloInfo{ServerName: sni}); err == nil {
+			t.Fatal("accepted foreign SNI")
+		}
+	}
+	if _, err := tc.GetCertificate(&tls.ClientHelloInfo{ServerName: name}); err != nil || calls != 2 {
+		t.Fatal("missing certificate callback")
 	}
 }

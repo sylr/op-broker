@@ -75,9 +75,23 @@ type Options struct {
 
 // Client is an opbd client.
 type Client struct {
-	base    *url.URL
-	hc      *http.Client
-	account string
+	base     *url.URL
+	hc       *http.Client
+	account  string
+	nodeID   string
+	shutdown func()
+}
+
+// NodeID returns the stable ID of the private client node.
+func (c *Client) NodeID() string { return c.nodeID }
+
+// Close releases any private node and its state lock.
+func (c *Client) Close() {
+	c.hc.CloseIdleConnections()
+	if c.shutdown != nil {
+		c.shutdown()
+		c.shutdown = nil
+	}
 }
 
 // New returns a client for the server at addr (a URL or a bare host name).

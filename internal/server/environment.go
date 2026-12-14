@@ -22,7 +22,7 @@ func (s *Server) handleEnvironmentList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	grants := s.policy.Load().Environments(e.id, e.account)
+	grants := e.policy.Environments(e.id, e.account)
 	visible := []api.Environment{}
 	if len(grants) > 0 {
 		envs, err := s.runner.EnvironmentList(ctx, account)
@@ -63,7 +63,7 @@ func (s *Server) handleEnvironmentSecrets(w http.ResponseWriter, r *http.Request
 		writeError(w, api.CodeBadRequest, nil)
 		return
 	}
-	if !s.policy.Load().Environments(e.id, e.account)[req.ID] {
+	if !e.policy.Environments(e.id, e.account)[req.ID] {
 		s.audit(e, "deny", api.CodeDenied)
 		writeError(w, api.CodeDenied, nil)
 		return

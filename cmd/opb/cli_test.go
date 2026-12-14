@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -342,5 +343,59 @@ func TestRunAccountFlagAllowsEnvRefs(t *testing.T) {
 	}
 	if len(*reqs) != 1 || (*reqs)[0].Account != "personal" || !slices.Equal((*reqs)[0].Refs, []string{"op://Private/token/credential"}) {
 		t.Fatalf("pinned bundle: requests %+v", *reqs)
+	}
+}
+
+func TestPrivateCLI(t *testing.T) {
+	for _, k := range []string{"TS_AUTHKEY", "TS_AUTH_KEY", "TS_CLIENT_SECRET", "TS_CLIENT_ID", "TS_ID_TOKEN", "TS_AUDIENCE", "TSNET_FORCE_LOGIN", "TS_CONTROL_URL"} {
+		t.Setenv(k, "")
+	}
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	path := filepath.Join(dir, "client.yaml")
+	if err := os.WriteFile(path, []byte(`current_context: demo
+contexts:
+  demo:
+    server: https://op-broker.example.ts.net:8443
+    broker: node:nBroker
+    tsnet: {hostname: opb-alice}
+bundles:
+  db:
+    context: demo
+    env:
+      - name: TOKEN
+        ref: op://Dev/db/token
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"OPB_CONFIG": path}
+	want := "node login"
+	if runtime.GOOS != "linux" {
+		want = "require Linux"
+	}
+	for _, args := range [][]string{{"node", "status"}, {"environment", "list"}, {"env", "db"}, {"read", "op://Dev/db/token"}} {
+		if _, err := execute(env, args...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	for _, flag := range []string{"--server=https://other.example.net", "--broker=node:other", "--allow-non-tailnet=false"} {
+		if _, err := execute(env, flag, "context", "show"); err == nil {
+			t.Errorf("accepted %s", flag)
+		}
+	}
+	for _, key := range []string{"OPB_SERVER", "OPB_BROKER", "OPB_ALLOW_NON_TAILNET"} {
+		env[key] = "1"
+		for _, args := range [][]string{{"node", "status"}, {"env", "db"}} {
+			if _, err := execute(env, args...); err == nil || !strings.Contains(err.Error(), "override") {
+				t.Errorf("%v with %s: %v", args, key, err)
+			}
+		}
+		delete(env, key)
+	}
+	if _, err := execute(env, "context", "show"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "op-broker")); !os.IsNotExist(err) {
+		t.Fatal("unrequested node enrollment")
 	}
 }

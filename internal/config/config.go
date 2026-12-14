@@ -20,8 +20,14 @@ import (
 	"github.com/sylr/op-broker/internal/policy"
 )
 
+type PrivateNodes struct {
+	ServerName string   `yaml:"server_name"`
+	Clients    []string `yaml:"clients"`
+}
+
 // Config is the opbd configuration.
 type Config struct {
+	PrivateNodes *PrivateNodes `yaml:"private_nodes"`
 	// Hostname is the tailnet node name of the broker.
 	Hostname string `yaml:"hostname"`
 	// StateDir holds the tsnet node state (keys). Created with mode 0700.
@@ -251,7 +257,27 @@ func Parse(b []byte) (*Config, *policy.Policy, error) {
 		return nil, nil, err
 	}
 
-	pol, err := policy.Compile(cfg.Rules, slices.Collect(maps.Keys(cfg.Op.Accounts)), cfg.Op.DefaultAccount)
+	// yaml.v3 maps an explicit null to the same nil pointer as an absent
+	// block. Never interpret a present but empty opt-in as legacy HTTP.
+	if cfg.PrivateNodes == nil {
+		var fields map[string]yaml.Node
+		if err := yaml.Unmarshal(b, &fields); err != nil {
+			return nil, nil, err
+		}
+		if _, present := fields["private_nodes"]; present {
+			return nil, nil, errors.New("private_nodes must be a mapping")
+		}
+	}
+	accounts := slices.Collect(maps.Keys(cfg.Op.Accounts))
+	var pol *policy.Policy
+	if nodes := cfg.PrivateNodes; nodes != nil {
+		if !api.ValidServerName(nodes.ServerName) || nodes.Clients == nil {
+			return nil, nil, errors.New("private_nodes requires a full server_name and clients list")
+		}
+		pol, err = policy.CompilePrivate(cfg.Rules, accounts, cfg.Op.DefaultAccount, nodes.Clients)
+	} else {
+		pol, err = policy.Compile(cfg.Rules, accounts, cfg.Op.DefaultAccount)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

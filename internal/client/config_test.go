@@ -349,3 +349,26 @@ func TestParseConfigSyntaxErrorAfterDocument(t *testing.T) {
 		t.Fatalf("syntax error reported as %v", err)
 	}
 }
+
+func TestPrivateContext(t *testing.T) {
+	const doc = `contexts:
+  demo:
+    server: https://op-broker.example.ts.net:8443
+    broker: node:nBroker
+    tsnet: {hostname: opb-alice}
+`
+	if _, err := ParseConfig([]byte(doc)); err != nil {
+		t.Fatal(err)
+	}
+	for old, values := range map[string][]string{
+		"https://op-broker.example.ts.net:8443": {"http://op-broker.example.ts.net", "https://100.64.0.1", "https://localhost", "https://user@example.com", "https://example.com/base", "https://example.com?x", "https://example.com#fragment", "https://example.com:0"},
+		"node:nBroker":                          {"tag:broker", "user:alice", "node:bad id", ""},
+		"{hostname: opb-alice}":                 {"null", "{}", "{hostname: bad.name}", "{hostname: a}\n    allow_non_tailnet: true"},
+	} {
+		for _, v := range values {
+			if _, err := ParseConfig([]byte(strings.Replace(doc, old, v, 1))); err == nil {
+				t.Errorf("accepted %q", v)
+			}
+		}
+	}
+}

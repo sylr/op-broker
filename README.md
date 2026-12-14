@@ -16,10 +16,11 @@ runs only on your Mac.
   interface, including `read`, `inject`, `run`, `item get` and read-only
   [1Password Environments](#1password-environments).
 
-> **Use trusted single-user devices.** Tailscale identifies the device.
-> Every user and process on it can exercise its grants. Do not grant access
-> to a shared server. Credentials and sessions stay on the Mac, but the
-> remote caller receives the requested values in clear.
+> **Keep shared system nodes blocked.** Every process using a node can
+> exercise its grants. For separate Linux accounts, see the experimental
+> [private Tailscale node setup](docs/shared-host-auth.md). 1Password
+> credentials and sessions stay on the Mac. Remote callers receive the
+> requested values in clear.
 
 ```
 remote host                              Mac
@@ -152,6 +153,10 @@ contacts the broker or looks up Environment IDs.
    ```
 
 ### Client
+
+On a shared Linux host, follow the [private node guide](docs/shared-host-auth.md)
+instead of setting `OPB_SERVER`. Private contexts reject server, broker and
+allow-non-tailnet overrides, including for pinned bundles.
 
 ```sh
 export OPB_SERVER=http://op-broker.<tailnet>.ts.net   # default: http://op-broker
@@ -380,10 +385,10 @@ reload is rejected the same way.
 
 ## Trust boundary
 
-**Do not grant secrets to a shared host.** Two Linux users on the same tagged
-node have identical device access, even if each keeps a private client config.
-The [private Tailscale node proposal](docs/shared-host-auth.md)
-describes how each Linux user could connect with a separate node key.
+Two Linux users on one system node share its grants, even with separate
+configuration files. [Private nodes](docs/shared-host-auth.md) give each
+Linux user a separate node key and require HTTPS and exact broker and
+client node IDs. The default setup below uses the system daemon.
 
 - Tailscale WhoIs identifies a **device**, not a user or a process on it. Any
   process on an allowed device can read what that device is allowed to read.
@@ -396,7 +401,7 @@ describes how each Linux user could connect with a separate node key.
   user's other untagged devices could therefore answer as the broker, so use
   `OPB_BROKER=node:<stable-id>` to pin the exact node if those devices are
   less trusted than the Mac.
-- Traffic is plain HTTP inside WireGuard. The client never uses HTTP proxies
+- Default traffic is HTTP inside WireGuard. The client never uses HTTP proxies
   and never follows redirects. The server rejects requests that carry an
   `Origin` header, are not `application/json`, or have a `Host` other than its
   own, which blocks browsers and DNS rebinding.

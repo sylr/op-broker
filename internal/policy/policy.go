@@ -21,6 +21,7 @@ import (
 type Identity struct {
 	LoginName string   // owner of the node; ignored for tagged nodes
 	StableID  string   // Node.StableID
+	Expired   bool     // node key has expired
 	NodeName  string   // Node.ComputedName, for logs only
 	Tags      []string // ACL tags, e.g. "tag:ci"
 }
@@ -42,7 +43,41 @@ type Rule struct {
 
 // Policy is a compiled, validated set of rules.
 type Policy struct {
-	rules []rule
+	clients map[string]bool // nil for ordinary deployments
+	rules   []rule
+}
+
+// CompilePrivate validates enrollment and grants as a single immutable snapshot.
+func CompilePrivate(rules []Rule, accounts []string, defaultAccount string, clients []string) (*Policy, error) {
+	p, err := Compile(rules, accounts, defaultAccount)
+	if err != nil {
+		return nil, err
+	}
+	p.clients = make(map[string]bool, len(clients))
+	for _, id := range clients {
+		if !api.ValidNodeID(id) || p.clients[id] {
+			return nil, errors.New("private_nodes: invalid or duplicate client ID")
+		}
+		p.clients[id] = true
+	}
+	for i, r := range p.rules {
+		if len(rules[i].Accounts) == 0 {
+			return nil, fmt.Errorf("private_nodes: rule %d needs explicit accounts", i)
+		}
+		for _, pr := range r.principals {
+			if pr.kind != principalNode || !p.clients[pr.value] {
+				return nil, fmt.Errorf("private_nodes: rule %d must name only enrolled nodes", i)
+			}
+		}
+	}
+	return p, nil
+}
+
+func (p *Policy) Private() bool { return p.clients != nil }
+
+// Admits checks enrollment before account and resource selection.
+func (p *Policy) Admits(id Identity) bool {
+	return !p.Private() || (!id.Expired && !id.Tagged() && p.clients[id.StableID])
 }
 
 type principalKind int

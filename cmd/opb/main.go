@@ -30,7 +30,10 @@ The configuration file is --config, then $OPB_CONFIG, then
 $XDG_CONFIG_HOME/op-broker/opb.yaml or ~/.config/op-broker/opb.yaml. The
 active context is --context, then $OPB_CONTEXT, then current_context.
 
-Flags override environment variables ($OPB_SERVER, $OPB_BROKER,
+A tsnet context uses a private Linux node. Run opb node login first.
+Server, broker and allow-non-tailnet overrides are rejected for that context.
+
+For other contexts, flags override environment variables ($OPB_SERVER, $OPB_BROKER,
 $OPB_ALLOW_NON_TAILNET=1 or 0), which override the context. A context's
 broker and allow_non_tailnet only apply to its own server: once --server or
 OPB_SERVER is set, they are not used. A bundle pinned to a context always uses
@@ -164,7 +167,7 @@ func newRootCmd(g *globals) *cobra.Command {
 	}
 	ctxCmd := newContextCmd(g)
 	ctxCmd.GroupID = "config"
-	root.AddCommand(ctxCmd, newVersionCmd())
+	root.AddCommand(ctxCmd, newNodeCmd(g), newVersionCmd())
 	return root
 }
 
@@ -220,6 +223,10 @@ func (g *globals) settings(pin client.Pin) (settings, error) {
 	name, c, err := cfg.SelectContext(g.context, g.getenv("OPB_CONTEXT"), pin.Context)
 	if err != nil {
 		return settings{}, err
+	}
+	if c.TSNet != nil && (g.changed("server") || g.changed("broker") || g.changed("allow-non-tailnet") ||
+		g.getenv("OPB_SERVER") != "" || g.getenv("OPB_BROKER") != "" || g.getenv("OPB_ALLOW_NON_TAILNET") != "") {
+		return settings{}, errors.New("tsnet contexts forbid server, broker and allow-non-tailnet overrides")
 	}
 	if pin.Context != "" {
 		// The bundles' references belong to this broker: leftover
@@ -313,10 +320,14 @@ func (g *globals) selectAccount(pin client.Pin, contextAccount string) (string, 
 
 // connect returns a client for the broker and account selected by the
 // settings.
-func (g *globals) connect(pin client.Pin) (*client.Client, error) {
+func (g *globals) connect(ctx context.Context, pin client.Pin) (*client.Client, error) {
 	s, err := g.settings(pin)
 	if err != nil {
 		return nil, err
+	}
+	if c := g.cfg.Contexts[s.context]; c.TSNet != nil {
+		c.Account = s.account
+		return client.OpenPrivate(ctx, s.context, c, false)
 	}
 	opts := client.Options{AllowNonTailnet: s.allowNonTailnet, Account: s.account}
 	if !s.allowNonTailnet {
@@ -327,6 +338,38 @@ func (g *globals) connect(pin client.Pin) (*client.Client, error) {
 	return client.New(s.server, opts)
 }
 
+func newNodeCmd(g *globals) *cobra.Command {
+	node := newGroupCmd("node", "Manage a private Tailscale node on Linux")
+	node.GroupID = "config"
+	for action, short := range map[string]string{
+		"login":  "Sign in to Tailscale and print the stable node ID",
+		"status": "Verify the private node and print its stable ID",
+	} {
+		node.AddCommand(&cobra.Command{
+			Use: action, Short: short,
+			Args: usageArgs(cobra.NoArgs), ValidArgsFunction: cobra.NoFileCompletions,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				s, err := g.settings(client.Pin{})
+				if err != nil {
+					return err
+				}
+				cfg := g.cfg.Contexts[s.context]
+				if cfg.TSNet == nil {
+					return errors.New("select a context with tsnet configured")
+				}
+				c, err := client.OpenPrivate(cmd.Context(), s.context, cfg, action == "login")
+				if err != nil {
+					return err
+				}
+				defer c.Close()
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), c.NodeID())
+				return err
+			},
+		})
+	}
+	return node
+}
+
 func newReadCmd(g *globals) *cobra.Command {
 	var noNewline bool
 	cmd := &cobra.Command{
@@ -335,10 +378,11 @@ func newReadCmd(g *globals) *cobra.Command {
 		Args:              usageArgs(cobra.ExactArgs(1)),
 		ValidArgsFunction: g.completeRefs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := g.connect(client.Pin{})
+			c, err := g.connect(cmd.Context(), client.Pin{})
 			if err != nil {
 				return err
 			}
+			defer c.Close()
 			values, err := c.Resolve(cmd.Context(), args)
 			if err != nil {
 				return err
@@ -391,10 +435,11 @@ func newInjectCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := g.connect(client.Pin{})
+			c, err := g.connect(cmd.Context(), client.Pin{})
 			if err != nil {
 				return err
 			}
+			defer c.Close()
 			values, err := resolveAll(cmd.Context(), c, tpl.Refs())
 			if err != nil {
 				return err
@@ -470,11 +515,12 @@ func newRunCmd(g *globals) *cobra.Command {
 						pin.Account, strings.Join(names, ", "))
 				}
 			}
-			c, err := g.connect(pin)
+			c, err := g.connect(cmd.Context(), pin)
 			if err != nil {
 				return err
 			}
 			values, err := resolveAll(cmd.Context(), c, client.EnvRefs(env))
+			c.Close() // exec replaces the process without running defers.
 			if err != nil {
 				return err
 			}
@@ -518,10 +564,11 @@ func newEnvCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, err := g.connect(pin)
+			c, err := g.connect(cmd.Context(), pin)
 			if err != nil {
 				return err
 			}
+			defer c.Close()
 			env := client.MergeEnv(nil, vars)
 			values, err := resolveAll(cmd.Context(), c, client.EnvRefs(env))
 			if err != nil {
@@ -567,10 +614,11 @@ func newItemCmd(g *globals) *cobra.Command {
 			if format != "json" {
 				return fmt.Errorf("unsupported format %q (only json is supported)", format)
 			}
-			c, err := g.connect(client.Pin{})
+			c, err := g.connect(cmd.Context(), client.Pin{})
 			if err != nil {
 				return err
 			}
+			defer c.Close()
 			body, err := c.Item(cmd.Context(), vault, args[0])
 			if err != nil {
 				return err
@@ -634,6 +682,9 @@ func newContextCmd(g *globals) *cobra.Command {
 			fmt.Printf("context: %s\nserver: %s\nbroker: %s\nallow_non_tailnet: %t\naccount: %s\n",
 				cmp.Or(s.context, "(none)"), s.server, cmp.Or(s.broker, "(untagged node of this machine's owner)"), s.allowNonTailnet,
 				cmp.Or(s.account, "(server default)"))
+			if n := g.cfg.Contexts[s.context].TSNet; n != nil {
+				fmt.Printf("tsnet hostname: %s\n", n.Hostname)
+			}
 			return nil
 		},
 	}

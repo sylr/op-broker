@@ -1,9 +1,9 @@
-# Proposal for private Tailscale nodes on shared Linux hosts
+# Private Tailscale nodes on shared Linux hosts
 
-**Design review only.** Keep shared machines blocked today. This proposal
-adds a private [tsnet](https://tailscale.com/docs/features/tsnet) client
-to `opb`. Each developer signs in once per broker context. The Mac keeps
-its existing `op-broker` node and authorizes exact client node IDs.
+Use this opt-in mode when Alice and Bob have separate Linux accounts on
+one machine. Each runs a private [tsnet](https://tailscale.com/docs/features/tsnet)
+node inside `opb`. The Mac broker identifies that node with Tailscale WhoIs
+on every request. **Never grant the shared system node access.**
 
 ```text
 Shared Linux host                            Mac
@@ -12,61 +12,52 @@ Shared Linux host                            Mac
   System node   nShared ── blocked
 ```
 
-## Trust boundary
+This feature is experimental. Use matching builds on both ends and test
+with synthetic data first. Existing deployments without `private_nodes`
+or `tsnet` keep their defaults. Private mode dedicates one broker instance
+to HTTPS and exact node grants. Migrate ordinary clients or use a separate
+broker with separate state and no shared-host grants.
 
-Today Alice and Bob can send requests from the same system node. WhoIs
-identifies the device. Any process using that node can exercise its grants,
-even while desktop approval is cached. Private configuration, a hostname,
-a local UID and forwarded headers cannot distinguish the callers remotely.
+## 1. Prepare the Mac
 
-In the proposed mode each Linux user controls a separate node key. Tailscale
-authenticates the peer and the broker checks its stable ID. A public node ID
-alone cannot open the connection as that peer. The Linux kernel must isolate
-each user's state and network access. Trust the OS administrators, Tailscale
-control plane and broker. Root, another process running as Alice, a compromised
-client and deliberate sharing of keys or values are outside this guarantee.
-A copied state directory could impersonate Alice from another host. This
-design provides no independent proof of the underlying physical machine.
+Follow the [Mac setup](../README.md#server-mac) for desktop integration
+and account selection. Block network access to the broker before changing
+an existing configuration. Remove grants covering the shared machine from
+every broker and relay. Stop existing listeners and drain connections.
 
-Use untagged nodes owned by each developer. Alice can own both ends.
-Different owners also work when tailnet policy permits the connection and
-the client pins the broker. [Tags replace user ownership](https://tailscale.com/docs/features/tags).
-Never derive a grant from a node name, a tag spelling or its creator.
-
-## Proposed public configuration
-
-Opt one broker instance into private nodes. Keep ordinary deployments
-unchanged when `private_nodes` is absent. In this mode replace HTTP with
-direct HTTPS on the configured port and serve only the private API. This
-avoids a second route to the same grants. Ordinary clients must migrate or
-use a separate broker with separate state and no shared-host grants.
+Enable MagicDNS and [tailnet HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates).
+Choose a non-sensitive broker name because Certificate Transparency
+publishes it. Start with this private configuration, replacing the account
+UUID and the full DNS name. Use an owner-only regular file as described in
+the [README](../README.md). Never put node keys in the config.
 
 ```yaml
 hostname: op-broker
 listen: ":8443"
 private_nodes:
   server_name: op-broker.example.ts.net
-  clients: [nAlice, nBob]
+  clients: []
 op:
   accounts:
     work: XXXXXXXXXXXXXXXXXXXXXXXXXX
-rules:
-  - principals: ["node:nAlice"]
-    accounts: [work]
-    read: ["op://Demo/A/token"]
-  - principals: ["node:nBob"]
-    accounts: [work]
-    read: ["op://Demo/B/token"]
+rules: []
 ```
 
-The client list records the private nodes the administrator has verified.
-Allow an empty list with no grants. Reject missing or duplicate IDs, any
-user or tag principal, and any node outside the list. Require explicit
-accounts. Never enroll the system node. The broker cannot tell whether an
-operator mistakenly enrolled shared state. Check enrollment out of band.
+Run `opbd` in a terminal to sign in, then install the LaunchAgent.
+Verify the broker's own stable node ID and actual MagicDNS name in the
+admin console. The Mac's system daemon has a separate identity. If the
+name differs, update the config and restart. The broker obtains and
+renews its certificate directly from its embedded Tailscale node. An
+unavailable certificate or mismatched name prevents startup. Avoid
+Tailscale Serve, Funnel and reverse proxies. WhoIs needs the caller's
+original connection address.
 
-Alice's proposed client context follows. Bob uses his own home directory,
-a different node name and the same broker pin. These settings are public.
+## 2. Enroll each Linux user
+
+Use this [client configuration](../README.md#configuration-file) in Alice's
+account. Replace the server name and `nBroker` with the verified broker
+values. In Bob's account use `opb-bob` for the hostname. The settings
+below are public. The private key stays in each user's state directory.
 
 ```yaml
 current_context: demo
@@ -79,99 +70,93 @@ contexts:
       hostname: opb-alice
 ```
 
-Both current strict loaders reject their respective examples. Do not remove
-unknown keys to make them load. Require a fully qualified HTTPS origin, an
-exact broker node pin and a valid client hostname. Reject insecure settings
-and server or broker overrides from flags or the environment. Apply the same
-checks to bundle contexts. Keep account selection and all read commands
-unchanged.
+Remove server, broker and allow-non-tailnet overrides from flags and the
+environment, including for pinned bundles. Unset Tailscale auth keys,
+OAuth and identity federation settings, forced login and custom control
+URLs. Run both commands separately as each user.
 
-## Enrollment and connection
+```sh
+opb --context demo node login
+opb --context demo node status
+```
 
-1. Run the proposed `opb --context demo node login` interactively. Create
-   a private directory under `$XDG_STATE_HOME/op-broker` (default
-   `~/.local/state/op-broker`), scoped to the context name, origin and broker
-   pin. Refuse unsafe path components, symlinks, foreign ownership and loose
-   permissions. Use 0700 directories, 0600 regular files and umask 077.
-   Keep state out of Nix, backups, argv, logs and source control.
-2. Use interactive Tailscale enrollment. Show the sign-in URL only to the
-   user on their terminal. Never consume a shared auth key or inherit
-   automatic credentials. Report the resulting stable node ID with
-   `opb --context demo node status`. Compare it with the tailnet admin
-   console and confirm ownership with the user before granting access.
-3. For each command take an exclusive, bounded lock on that state, start
-   the private node in process and close it before releasing the lock.
-   This serializes commands in a context and incurs startup latency. Expose
-   no local proxy, shared socket or host route. Missing, changed, expired
-   or logged-out state must stop reads until explicit enrollment succeeds.
-   Completion and local config inspection must never sign in.
-4. Use this same node's peer map, `Dial` and `LocalClient.WhoIs`. Require
-   the actual connected address to identify the pinned node before sending
-   a request. Verify the server chain against system roots and the full URL
-   name. No system daemon, proxy, redirects, plaintext retry or alternate
-   context on failure. Use a distinct API prefix such as `/private/v1/`
-   so unsupported servers fail closed.
-5. On the Mac wrap the broker's own `tsnet.Server.Listen` with Go TLS.
-   Restrict SNI to the configured certificate name advertised by that node.
-   Use [Tailscale-managed certificates](https://tailscale.com/docs/how-to/set-up-https-certificates)
-   through its LocalClient.GetCertificate. Enable MagicDNS and tailnet
-   HTTPS. Choose a non-sensitive name because Certificate Transparency
-   publishes it. Fail closed if issuance or renewal fails and no valid
-   certificate remains. Avoid reverse proxies, including Tailscale Serve,
-   because the broker needs the original connection address for WhoIs.
-6. On every request, including keep-alive and resumed TLS, use the broker's
-   WhoIs on the connected peer and one immutable policy snapshot. Reject
-   missing, tagged and unenrolled peers before resource lookup. Require
-   exact node, account and resource in one rule. Check all batch members
-   before executing. Apply to fields, items and any Environment routes.
-   An enrolled node without Environment grants sees `[]`. Unauthorized reads
-   and failed authentication start zero subprocesses. Preserve HTTP guards,
-   limits, queueing and sanitized audit events.
+Login displays a sign-in URL on the controlling terminal when needed.
+Both commands print the private node's stable ID to stdout. Confirm each ID
+and owner independently in the tailnet admin console. Require two different
+IDs, both distinct from the host's system node. Do not copy the ID from
+the system daemon's `tailscale status`. Client nodes must be untagged.
+[Tags replace user ownership](https://tailscale.com/docs/features/tags).
+Both ends can share an owner. Different owners work with explicit grants.
 
-## Rollout, revocation and rollback
+The state directory is under `$XDG_STATE_HOME/op-broker` (default
+`~/.local/state/op-broker`). Its name hashes the context name, HTTPS
+origin, broker pin and client hostname. Changing any of these selects a
+different directory and requires enrollment. Keep directories at 0700,
+files at 0600 and state outside the Nix store, backups and source control.
+Symlinks and unsafe permissions are rejected. Each command starts its
+own node and takes an exclusive lock. Concurrent use of the same state
+fails immediately. Retry after the first command finishes.
 
-- Block the system node and private nodes first. Remove overlapping grants
-  across every broker and relay. Drain existing connections. Verify successful
-  reloads. Enable private mode with no grants and restart. Permit only the
-  verified private clients to reach TCP 8443. Prove denial before granting
-  synthetic resources. Tailnet grants are additive.
-- Reload the registry and rules together on SIGHUP. A rejected change keeps
-  the previous policy. Restart for mode, listener, name or account changes.
-  On loss, block the node, revoke it in Tailscale, remove its enrollment and
-  grants, then verify the next request fails. An authorized operation may
-  finish. Stop the broker for immediate interruption and rotate exposed values.
-- Tailscale manages node keys. Recheck the stable ID after reauthentication.
-  For replacement, enroll and verify a fresh node, transfer the grant, revoke
-  the old node and remove old state. A new ID never inherits grants by name.
-  For rollback, block network access and remove all shared-host grants before
-  restoring previous software. Keep the system node denied.
+## 3. Grant one synthetic resource
 
-## Evidence and acceptance plan
+Replace the Mac's empty client list with `clients: [nAlice, nBob]` using
+the verified private IDs. Reload with SIGHUP. Check the audit log for
+`config reloaded`. Allow only these two private nodes to reach the broker
+on TCP 8443. Check all additive tailnet grants, including any default
+allow-all rule. First confirm that both users see an empty Environment
+list and are denied direct reads.
 
-A Linux experiment ran a broker and two private clients against local
-Tailscale test control, DERP and STUN servers. Separate processes under
-different mapped UIDs could open only their own node state. Both directions
-verified distinct peers using WhoIs. Alice retained her ID after restart.
-With an exact grant for Alice, Bob saw an empty Environment list and HTTP
-403 on direct read. Revoking the grant denied Alice's next read on the same
-connection. Results held with common and different Tailscale owners.
+Create a synthetic [Environment](../README.md#1password-environments)
+on the Mac and replace the empty rules list as follows. Substitute the
+real test ID. This authorizes every current and future variable within it.
 
-The experiment used a custom dialer, a synthetic server certificate, the
-Environment branch's existing routes and a fake CLI. It did not implement
-the proposed mode. Before shipping, run the real binaries with the race
-detector, isolated control and TLS fixtures and a counting fake `op`.
+```yaml
+rules:
+  - principals: ["node:nAlice"]
+    accounts: [work]
+    environments: [aaaaaaaaaaaaaaaaaaaaaaaaaa]
+```
 
-| Exercise | Required result |
-| --- | --- |
-| Two Linux users, disjoint grants, same or different owners | Verify IDs both ways. Each user sees only their own resources. Cross-reads by exact ID, wrong accounts and mixed batches fail. |
-| Copy public config, spoof headers, use the system node, old routes, proxies, redirects or overrides | No access or automatic fallback. Test every route and bundle. |
-| Unsafe state, symlinks, lock contention, copied hostname, logout, key expiry, restart or re-registration | No cross-user access to state or network path. No implicit enrollment. A changed ID requires approval. |
-| Wrong peer, untrusted or expired TLS, wrong DNS name, unsupported server | No resource request reaches an unverified broker. |
-| Broad principals, invalid configs, concurrent reload, rotation and revocation | Invalid changes preserve policy. New requests on reused and resumed connections honor revocation. Other grants survive. |
-| Old clients and new YAML, old servers, ordinary devices and audit sentinels | Old loaders reject private mode. Ordinary deployments still work. Only successful reads contain the sentinel. |
+Reload again. Each rule requires explicit accounts and exact enrolled
+`node:` principals. User and tag principals are rejected. This applies to
+field, item and Environment grants alike. Enrollment alone grants no resource.
 
-**For maintainer review.** Is a private node per developer and broker
-context acceptable, including the registration cost, serialized startup
-and dedicated HTTPS mode? This avoids a separate client CA, certificate
-distribution and client certificate renewal. It requires operators to
-manage Tailscale registrations and protect persistent node state.
+Run the following as both users. Be ready to approve on the Mac. The
+second command sends plaintext to the client and discards stdout.
+
+```sh
+opb --context demo environment list --format=json
+opb --context demo environment secret list aaaaaaaaaaaaaaaaaaaaaaaaaa --reveal --format=json >/dev/null
+```
+
+Alice should see only the granted ID and name and exit 0 on the read.
+Bob should see `[]` and exit 2 on the read. A network failure does not
+establish policy denial. Verify the two private identities in the audit
+log. Confirm the system node cannot connect.
+
+## Revocation and trust boundary
+
+- Replace the rules with `rules: []`, reload and repeat the checks. The
+  next request uses the new enrollment list and rules together, including
+  on reused connections. Invalid reloads preserve the previous policy.
+  Restart for changes to mode, listener, broker name, state path or accounts.
+- For a lost key, block and revoke the node in Tailscale. Remove its ID
+  and all dependent grants together. Confirm reload and denial. Operations
+  already authorized can finish. Stop the broker to interrupt them. Rotate
+  exposed values. Revocation cannot recall copies already read.
+- Tailscale manages key rotation. After expiry use `node login` again and
+  verify the ID. A new node needs a new enrollment. For planned replacement
+  enroll and verify the replacement first, transfer the grant, revoke the
+  old node and remove its state. Before downgrading, block network access
+  and remove all shared-host grants. Older binaries reject the new config.
+- The private client checks the pinned peer in its own network map and
+  verifies the connected addresses, WhoIs identity and server certificate.
+  It never retries through the system daemon, a proxy, redirects or HTTP.
+  Only the private HTTPS API under `/private/v1/` serves resources.
+- Trust the Linux administrator, Tailscale control plane and broker.
+  WhoIs identifies a node key. A username, public ID or request header
+  cannot establish possession. Root, another process running as the same
+  user, compromised clients and intentional sharing are outside this
+  guarantee. Copied state can impersonate a node from another machine.
+  The broker cannot verify physical host identity or detect an operator
+  enrolling a shared node by mistake.
