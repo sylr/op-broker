@@ -66,7 +66,15 @@ op:
 # grants. Names are compared literally: the personal vault of a business
 # account answers to both "Employee" and "Private" in op, so grant it by ID
 # (see `op vault list --account <account UUID>`) to cover both spellings.
+#
+# environments: exact 1Password Environment IDs only, independent of vault
+# patterns. Each grants metadata and ALL current and future values. Every
+# process on the device can read them. Use only a trusted single-user node.
 rules:
+  # - principals: ["node:demo"]
+  #   accounts: [work]
+  #   environments: [aaaaaaaaaaaaaaaaaaaaaaaaaa]
+
   # No accounts: work (the default account) only.
   - principals: ["user:sylvain@formance.com"]
     read: ["op://Dev/**"]

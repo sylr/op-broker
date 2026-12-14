@@ -59,6 +59,14 @@ type fakeRunner struct {
 	accounts []string
 }
 
+func (f *fakeRunner) EnvironmentList(context.Context, string) ([]api.Environment, error) {
+	panic("unexpected Environment inventory")
+}
+
+func (f *fakeRunner) EnvironmentSecrets(context.Context, string, string) ([]api.EnvironmentSecret, error) {
+	return []api.EnvironmentSecret{{Name: "KEY", Value: new(sentinel), Concealed: new(true)}}, nil
+}
+
 func (f *fakeRunner) Read(_ context.Context, account string, r ref.Ref) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -446,7 +454,10 @@ func mustPolicy(t *testing.T, rules ...policy.Rule) *policy.Policy {
 	return p
 }
 
-type sizedRunner struct{ size int }
+type sizedRunner struct {
+	*fakeRunner
+	size int
+}
 
 func (r sizedRunner) Read(context.Context, string, ref.Ref) ([]byte, error) {
 	// Control characters expand 6x when JSON-encoded.

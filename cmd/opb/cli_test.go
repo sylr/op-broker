@@ -124,6 +124,8 @@ func TestCompletion(t *testing.T) {
 		{[]string{"item", "get", "--vault", ""}, []string{"Dev", "Private", "Prod"}},
 		{[]string{"item", "get", "--vault", "Prod", ""}, []string{"aws", "aws-ro"}},
 		{[]string{"item", "get", "--format", ""}, []string{"json"}},
+		{[]string{"environment", "list", "--format", ""}, []string{"json"}},
+		{[]string{"environment", "secret", "list", ""}, nil},
 		{[]string{"--server", ""}, []string{"http://op-broker.example.ts.net", "http://op-broker.corp.ts.net"}}, // in context order
 		{[]string{"--broker", ""}, []string{"tag:op-broker"}},
 		{[]string{"--broker", "u"}, []string{"user:"}},

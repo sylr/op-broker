@@ -297,3 +297,58 @@ func TestAccountErrors(t *testing.T) {
 		t.Fatalf("%d invalid item requests sent", requests)
 	}
 }
+
+func TestEnvironmentExtraFields(t *testing.T) {
+	const id = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/environments/list":
+			io.WriteString(w, `[{"id":"`+id+`","name":"demo","version":2}]`)
+		case "/v1/environments/secrets":
+			io.WriteString(w, `[{"name":"KEY","value":"","concealed":false,"metadata":{"version":2}}]`)
+		}
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, loopback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envs, err := c.Environments(t.Context())
+	if err != nil || len(envs) != 1 || envs[0].ID != id || envs[0].Name != "demo" {
+		t.Fatalf("unexpected inventory: %v, %v", envs, err)
+	}
+	values, err := c.EnvironmentSecrets(t.Context(), id)
+	if err != nil || len(values) != 1 || values[0].Name != "KEY" || *values[0].Value != "" || *values[0].Concealed {
+		t.Fatalf("unexpected secret response: %v", err)
+	}
+}
+
+func TestEnvironmentErrors(t *testing.T) {
+	const sentinel = "synthetic-error-value-19fd"
+	for _, tt := range []struct {
+		status     int
+		body, hint string
+	}{
+		{404, "404 page not found", "broker does not support Environments"},
+		{404, `{"error":{"code":"not_found"}}`, "reference not found"},
+		{502, `{"error":{"code":"op_failed"}}`, "unexpected output"},
+		{403, `{"error":{"code":"denied","refs":["` + sentinel + `"],"message":"` + sentinel + `"}}`, "denied"},
+		{200, `[{"name":"DEMO","value":"` + sentinel + `","concealed":true}] !`, "invalid"},
+		{200, `[{"name":"DEMO","value":null,"concealed":true}]`, "invalid"},
+		{200, strings.Repeat(" ", api.MaxResponseBytes) + "[]", "too large"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tt.status)
+			io.WriteString(w, tt.body)
+		}))
+		c, err := New(srv.URL, loopback)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := c.EnvironmentSecrets(t.Context(), "aaaaaaaaaaaaaaaaaaaaaaaaaa")
+		srv.Close()
+		if result != nil || err == nil || !strings.Contains(err.Error(), tt.hint) || strings.Contains(err.Error(), sentinel) {
+			t.Errorf("status %d: unexpected result or error %v", tt.status, err)
+		}
+	}
+}

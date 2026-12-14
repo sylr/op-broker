@@ -13,7 +13,13 @@ runs only on your Mac.
   references with the local `op` CLI through 1Password desktop-app
   integration.
 - **`opb`** runs anywhere on the tailnet and supports part of the `op`
-  interface: `read`, `inject`, `run` and `item get`.
+  interface, including `read`, `inject`, `run`, `item get` and read-only
+  [1Password Environments](#1password-environments).
+
+> **Use trusted single-user devices.** Tailscale identifies the device.
+> Every user and process on it can exercise its grants. Do not grant access
+> to a shared server. Credentials and sessions stay on the Mac, but the
+> remote caller receives the requested values in clear.
 
 ```
 remote host                              Mac
@@ -76,8 +82,8 @@ source <(opb completion zsh)
 
 Completions cover commands and flags, and come from the configuration file
 for contexts, servers, brokers, accounts and bundles. References (`opb read`), vaults
-and items (`opb item get`) are those used by bundles: the broker has no
-listing API.
+and items (`opb item get`) are those used by bundles. Completion never
+contacts the broker or looks up Environment IDs.
 
 ### Server (Mac)
 
@@ -276,6 +282,50 @@ Exit status: `0` success, `1` error, `2` access denied, `3` 1Password locked,
 or approval not given in time on the Mac, `4` unknown account (not an alias
 or account UUID, or not one the broker is configured with).
 
+### 1Password Environments
+
+Use `opb environment` for 1Password Environments and `opb env` for local
+bundles of vault references. Their grants are independent.
+
+On the Mac, find the ID with `op environment list --account <account-uuid> --format=json`.
+Granting it exposes **every current and future variable**, including
+concealed values, to the matching clients.
+
+```yaml
+op:
+  accounts:
+    work: XXXXXXXXXXXXXXXXXXXXXXXXXX
+rules:
+  - principals: ["node:demo"]
+    accounts: [work]
+    environments: [aaaaaaaaaaaaaaaaaaaaaaaaaa]
+```
+
+Both commands return JSON arrays. The second writes plaintext to stdout.
+Pipe it directly to the intended consumer and keep it out of logs.
+
+```sh
+opb --account work environment list --format=json
+opb --account work environment secret list aaaaaaaaaaaaaaaaaaaaaaaaaa --reveal --format=json
+```
+
+- `list` returns granted `id` and `name` pairs sorted by ID. With no grants
+  it returns `[]` without running `op`. Names can repeat. Keep the account
+  and ID for later reads. If your application uses a sign-in domain,
+  configure a broker alias or UUID separately for `opb`.
+- `secret list` requires an exact ID and `--reveal`. Each entry looks like
+  `{"name":"LOG_LEVEL","value":"debug","concealed":false}`. Empty strings,
+  whitespace and multiline values survive intact. Invalid results fail the
+  whole request. Each `op` output is limited to 1 MiB and the response to 16 MiB.
+
+Use a Mac CLI supporting [`environment secret list`](https://www.1password.dev/cli/reference/management-commands/environment#environment-secret-list)
+(target 2.43.0). A positional argument can also be a name, so the broker
+passes `{"id":"…"}` on stdin to `op environment secret list -`. It checks
+the inventory before and after the read, rejecting missing or duplicate
+IDs and case-insensitive collisions with another Environment's name.
+These are separate snapshots. Secrets carry no parent ID, so the broker
+relies on `op` honoring the ID and cannot detect transient changes between checks.
+
 ## Access rules
 
 Everything not granted is denied. See [`config.example.yaml`](config.example.yaml).
@@ -294,7 +344,9 @@ Everything not granted is denied. See [`config.example.yaml`](config.example.yam
   every account has a `Private` vault, and a grant on `op://Private/**` must
   not silently extend to another account's. The broker passes `op` the
   account UUID from its own configuration, never anything from the client.
-- Matching is case-insensitive, like `op`. `*` matches one segment and a final
+- `environments` grants exact IDs (26 lowercase letters or digits 2–7).
+  Names and wildcards are rejected. No vault rule grants Environment access.
+- Vault pattern matching is case-insensitive. `*` matches one segment and a final
   `**` matches the rest.
 - A field grant covers every attribute of the field. A grant on a one-time
   password field also exposes its TOTP seed.
@@ -353,8 +405,10 @@ reload is rejected the same way.
 
 Each request produces one JSON line in `log_file`. It records caller login,
 node ID and name, tags, operation, account alias, canonical refs, decision,
-error code and duration. It never records values. To rotate, move the file and send `SIGHUP`
-to reopen it:
+error code and duration. Allowed and denied Environment reads record
+`environment:<id>` in `refs`. Discovery omits IDs. Environment names,
+variable names and values stay out of the log. To rotate, move the file
+and send `SIGHUP` to reopen it:
 
 ```sh
 mv ~/Library/Logs/op-broker.log ~/Library/Logs/op-broker.log.1

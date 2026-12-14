@@ -12,8 +12,8 @@ import (
 	"github.com/sylr/op-broker/internal/ref"
 )
 
-// Completions come from the configuration file: the broker has no listing
-// API, so the references, vaults and items offered are those of the bundles.
+// Completions use only local configuration. References, vaults and items
+// come from bundles. Never query the broker while completing a command.
 // Completion never fails loudly: a missing or invalid file offers nothing.
 
 // completionConfig returns the configuration, or nil if it cannot be loaded.
@@ -92,7 +92,7 @@ func (g *globals) completeBrokers(_ *cobra.Command, _ []string, toComplete strin
 }
 
 // completeAccounts completes the account aliases used by contexts and
-// bundles: the server has no listing API.
+// bundles.
 func (g *globals) completeAccounts(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	var accounts []string
 	if cfg := g.completionConfig(); cfg != nil {

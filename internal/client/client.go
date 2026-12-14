@@ -38,6 +38,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if e.Code == "" {
+		return fmt.Sprintf("server returned HTTP %d", e.Status)
+	}
 	msg := e.Code.Message()
 	if len(e.Refs) > 0 {
 		msg += ": " + strings.Join(e.Refs, ", ")
@@ -205,7 +208,7 @@ func (c *Client) post(ctx context.Context, path string, reqBody any) ([]byte, er
 	if resp.StatusCode != http.StatusOK {
 		var eb api.ErrorBody
 		if json.Unmarshal(body, &eb) != nil || eb.Error.Code == "" {
-			return nil, fmt.Errorf("server returned %s", resp.Status)
+			return nil, &Error{Status: resp.StatusCode}
 		}
 		e := &Error{Status: resp.StatusCode, Code: eb.Error.Code, Refs: eb.Error.Refs}
 		switch {

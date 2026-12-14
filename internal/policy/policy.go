@@ -1,6 +1,6 @@
 // Package policy decides which tailnet callers may read which secrets.
 //
-// A rule grants its read and items patterns to any of its principals (the
+// A rule grants its resource permissions to any of its principals (the
 // principals of a rule are ORed), in the accounts it lists. A rule that lists
 // no accounts applies to the default account only, never to all of them:
 // the same vault name (e.g. "Private") exists in every account. Anything not
@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sylr/op-broker/internal/api"
 	"github.com/sylr/op-broker/internal/ref"
 )
 
@@ -33,9 +34,10 @@ type Rule struct {
 	Principals []string `yaml:"principals"`
 	// Accounts lists the aliases of the accounts the rule applies to. Empty
 	// means the default account only.
-	Accounts []string `yaml:"accounts"`
-	Read     []string `yaml:"read"`
-	Items    []string `yaml:"items"`
+	Accounts     []string `yaml:"accounts"`
+	Read         []string `yaml:"read"`
+	Items        []string `yaml:"items"`
+	Environments []string `yaml:"environments"`
 }
 
 // Policy is a compiled, validated set of rules.
@@ -57,10 +59,11 @@ type principal struct {
 }
 
 type rule struct {
-	principals []principal
-	accounts   []string
-	read       []pattern
-	items      []pattern
+	principals   []principal
+	accounts     []string
+	read         []pattern
+	items        []pattern
+	environments []string
 }
 
 // pattern is a list of segments. "*" matches exactly one segment and a final
@@ -81,8 +84,8 @@ func Compile(rules []Rule, accounts []string, defaultAccount string) (*Policy, e
 		if len(r.Principals) == 0 {
 			return nil, fmt.Errorf("rule %d: no principals", i)
 		}
-		if len(r.Read) == 0 && len(r.Items) == 0 {
-			return nil, fmt.Errorf("rule %d: no read or items patterns", i)
+		if len(r.Read) == 0 && len(r.Items) == 0 && len(r.Environments) == 0 {
+			return nil, fmt.Errorf("rule %d: no resource grants", i)
 		}
 		for _, a := range r.Accounts {
 			if !slices.Contains(accounts, a) {
@@ -114,6 +117,12 @@ func Compile(rules []Rule, accounts []string, defaultAccount string) (*Policy, e
 			}
 			cr.items = append(cr.items, pat)
 		}
+		for _, id := range r.Environments {
+			if !api.ValidEnvironmentID(id) {
+				return nil, fmt.Errorf("rule %d: invalid Environment ID %q", i, id)
+			}
+			cr.environments = append(cr.environments, id)
+		}
 		p.rules = append(p.rules, cr)
 	}
 	return p, nil
@@ -143,6 +152,20 @@ func (p *Policy) AllowItem(id Identity, account, vault, item string) bool {
 		}
 	}
 	return false
+}
+
+// Environments returns the exact IDs granted to this caller in this account.
+// Discovery and direct reads use the same set, independent of vault patterns.
+func (p *Policy) Environments(id Identity, account string) map[string]bool {
+	grants := make(map[string]bool)
+	for _, cr := range p.rules {
+		if cr.matches(id, account) {
+			for _, env := range cr.environments {
+				grants[env] = true
+			}
+		}
+	}
+	return grants
 }
 
 // matches reports whether the rule applies to id in account.
