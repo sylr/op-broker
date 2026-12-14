@@ -380,6 +380,11 @@ reload is rejected the same way.
 
 ## Trust boundary
 
+**Do not grant secrets to a shared host.** Two Linux users on the same tagged
+node have identical device access, even if each keeps a private client config.
+The [private Tailscale node proposal](docs/shared-host-auth.md)
+describes how each Linux user could connect with a separate node key.
+
 - Tailscale WhoIs identifies a **device**, not a user or a process on it. Any
   process on an allowed device can read what that device is allowed to read.
 - Traffic relayed by a subnet router, `tailscale serve` or a reverse proxy is
