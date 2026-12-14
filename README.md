@@ -65,6 +65,10 @@ With Nix, from [sylr/nur-packages](https://github.com/sylr/nur-packages)
 nix profile install github:sylr/nur-packages#op-broker
 ```
 
+See the [Nix deployment guide](docs/nix/README.md) for a source build
+of unreleased features, Home Manager configurations for personal and
+shared Linux machines, and a test of Environment access and revocation.
+
 On Linux, install the `opb` `.deb` or `.rpm` from the
 [releases](https://github.com/sylr/op-broker/releases), or use the
 archives (which also exist for Windows and FreeBSD). From source:

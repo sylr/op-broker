@@ -1,0 +1,12 @@
+# Shared Linux host. Enroll only private client IDs after verifying ownership.
+hostname: op-broker
+listen: ":8443"
+log_file: ~/Library/Logs/op-broker.log
+private_nodes:
+  server_name: op-broker.example.ts.net
+  clients: []
+op:
+  path: /opt/homebrew/bin/op
+  accounts:
+    work: XXXXXXXXXXXXXXXXXXXXXXXXXX
+rules: []

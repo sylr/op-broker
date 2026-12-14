@@ -5,6 +5,9 @@ one machine. Each runs a private [tsnet](https://tailscale.com/docs/features/tsn
 node inside `opb`. The Mac broker identifies that node with Tailscale WhoIs
 on every request. **Never grant the shared system node access.**
 
+For a step-by-step setup with Home Manager and a synthetic 1Password
+Environment, follow the [Nix deployment guide](nix/README.md).
+
 ```text
 Shared Linux host                            Mac
   Alice's opb   nAlice  ── HTTPS ────────┐
