@@ -34,6 +34,10 @@ const (
 // Runner resolves secrets. account is the UUID of the 1Password account to
 // read from, as configured: never a value supplied by a client.
 type Runner interface {
+	// EnvironmentList returns the full account inventory for filtering.
+	EnvironmentList(ctx context.Context, account string) ([]api.Environment, error)
+	// EnvironmentSecrets reveals one Environment by exact ID.
+	EnvironmentSecrets(ctx context.Context, account, id string) ([]api.EnvironmentSecret, error)
 	// Read returns the value of a field.
 	Read(ctx context.Context, account string, r ref.Ref) ([]byte, error)
 	// ItemGet returns the JSON representation of a whole item.
@@ -109,11 +113,19 @@ func (e *Exec) run(ctx context.Context, names []string, args ...string) ([]byte,
 	}
 	defer func() { <-e.sem }()
 
+	return e.invoke(ctx, nil, names, args...)
+}
+
+// invoke runs one bounded subprocess while the caller holds the queue slot.
+func (e *Exec) invoke(ctx context.Context, stdin []byte, names []string, args ...string) ([]byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(cmdCtx, e.path, args...)
 	cmd.Env = e.env
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	stdout := &cappedBuffer{max: MaxStdout}
 	stderr := &cappedBuffer{max: MaxStderr}
 	cmd.Stdout, cmd.Stderr = stdout, stderr

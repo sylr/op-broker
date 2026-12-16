@@ -85,6 +85,8 @@ func New(cfg Config) *Server {
 	})
 	s.mux.HandleFunc("POST /v1/resolve", s.handleResolve)
 	s.mux.HandleFunc("POST /v1/item", s.handleItem)
+	s.mux.HandleFunc("POST /v1/environments/list", s.handleEnvironmentList)
+	s.mux.HandleFunc("POST /v1/environments/secrets", s.handleEnvironmentSecrets)
 	return s
 }
 
@@ -306,6 +308,10 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 	for raw, c := range canonicalOf {
 		resp.Values[raw] = values[c]
 	}
+	s.respond(w, e, resp)
+}
+
+func (s *Server) respond(w http.ResponseWriter, e *event, resp any) {
 	// Encode before answering: JSON escaping can expand values, and the
 	// client refuses bodies over api.MaxResponseBytes.
 	var body bytes.Buffer

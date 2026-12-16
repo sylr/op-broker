@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/sylr/op-broker/internal/ref"
@@ -185,5 +186,31 @@ func TestAccounts(t *testing.T) {
 	}
 	if !p.AllowItem(sylvain, "personal", "Home", "x") || p.AllowItem(sylvain, "work", "Home", "x") {
 		t.Error("items: rule with accounts must cover those accounts only")
+	}
+}
+
+func TestEnvironmentGrants(t *testing.T) {
+	const id = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	p := mustCompile(t, []Rule{
+		{Principals: []string{"user:eve@example.com"}, Environments: []string{id}},
+		{Principals: []string{"tag:ci"}, Accounts: []string{"personal"}, Environments: []string{id}},
+		{Principals: []string{"tag:ci"}, Read: []string{"op://**"}, Items: []string{"op://*/*"}},
+	})
+	if !p.Environments(otherUser, "work")[id] || !p.Environments(ciByOwner, "personal")[id] {
+		t.Fatal("explicit grant missing")
+	}
+	tagged := otherUser
+	tagged.Tags = []string{"tag:ci"}
+	if len(p.Environments(tagged, "work")) != 0 || len(p.Environments(otherUser, "personal")) != 0 || len(p.Environments(Identity{}, "work")) != 0 {
+		t.Fatal("combined unrelated grants")
+	}
+	if p.AllowField(otherUser, "work", mustRef(t, "op://Dev/key/field")) || p.AllowItem(otherUser, "work", "Dev", "key") {
+		t.Fatal("Environment granted vault access")
+	}
+	for _, bad := range []string{"", "*", "demo", "--help", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "aaaaaaaaaaaaaaaaaaaaaaaaa0", id + "a"} {
+		_, err := Compile([]Rule{{Principals: []string{"node:demo"}, Environments: []string{bad}}}, accounts, "work")
+		if err == nil || err.Error() != fmt.Sprintf("rule 0: invalid Environment ID %q", bad) {
+			t.Errorf("invalid ID %q: got %v", bad, err)
+		}
 	}
 }

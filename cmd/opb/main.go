@@ -157,7 +157,7 @@ func newRootCmd(g *globals) *cobra.Command {
 		&cobra.Group{ID: "config", Title: "Configuration commands:"},
 	)
 	for _, cmd := range []*cobra.Command{
-		newReadCmd(g), newInjectCmd(g), newRunCmd(g), newEnvCmd(g), newItemCmd(g),
+		newReadCmd(g), newInjectCmd(g), newRunCmd(g), newEnvCmd(g), newItemCmd(g), newEnvironmentCmd(g),
 	} {
 		cmd.GroupID = "secrets"
 		root.AddCommand(cmd)
@@ -498,10 +498,11 @@ func newRunCmd(g *globals) *cobra.Command {
 func newEnvCmd(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:   "env <bundle>...",
-		Short: "Print shell exports for bundles",
+		Short: "Print shell exports for local bundles",
 		Long: "Prints POSIX shell export statements for the variables of the bundles,\n" +
 			"later bundles overriding earlier ones. Use it as:\n\n" +
 			"  eval \"$(opb env <bundle>)\"\n\n" +
+			"For 1Password Environments, see 'opb environment --help'.\n\n" +
 			"WARNING: the secrets end up in the shell's environment, where every command\n" +
 			"it runs can read them. Prefer opb run --bundle when one command needs them.",
 		Args: usageArgs(cobra.MinimumNArgs(1)),
