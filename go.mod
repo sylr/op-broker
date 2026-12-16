@@ -2,6 +2,8 @@ module github.com/sylr/op-broker
 
 go 1.27.3
 
+toolchain go1.27.5
+
 require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
