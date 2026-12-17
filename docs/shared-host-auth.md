@@ -73,7 +73,14 @@ contexts:
 Remove server, broker and allow-non-tailnet overrides from flags and the
 environment, including for pinned bundles. Unset Tailscale auth keys,
 OAuth and identity federation settings, forced login and custom control
-URLs. Run both commands separately as each user.
+URLs.
+
+The private node uses [Tailscale's standard logging settings](https://tailscale.com/docs/features/logging).
+If your tailnet requires logging, leave `TS_NO_LOGS_NO_SUPPORT` unset or
+set it to `false` for login and subsequent commands. An explicit opt-out
+is honored and prevents connection on those tailnets.
+
+Run both commands separately as each user.
 
 ```sh
 opb --context demo node login

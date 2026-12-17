@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"tailscale.com/client/local"
-	"tailscale.com/envknob"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
@@ -88,9 +87,6 @@ func openPrivate(ctx context.Context, name string, c Context, terminal io.Writer
 	ts.Hostname = c.TSNet.Hostname
 	ts.UserLogf = logger.Discard
 	ts.Logf = logger.Discard
-	if !envknob.NoLogsNoSupport() {
-		envknob.SetNoLogsNoSupport()
-	}
 	lc, err := ts.LocalClient()
 	if err != nil {
 		return nil, errors.New("starting private Tailscale node failed")
@@ -135,7 +131,14 @@ func waitForLogin(ctx context.Context, lc *local.Client, terminal io.Writer) err
 	defer w.Close()
 	for {
 		n, err := w.Next()
-		if err != nil || n.ErrMessage != nil {
+		if err != nil {
+			return errLogin
+		}
+		if n.ErrMessage != nil {
+			// Don't print arbitrary backend messages or authentication URLs.
+			if strings.HasPrefix(*n.ErrMessage, "tailnet requires logging to be enabled") {
+				return errors.New("tailnet requires logging: unset TS_NO_LOGS_NO_SUPPORT or set it to false")
+			}
 			return errLogin
 		}
 		if n.State != nil && *n.State == ipn.Running {

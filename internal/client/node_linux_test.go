@@ -24,6 +24,7 @@ import (
 	"tailscale.com/net/netns"
 	"tailscale.com/net/stun/stuntest"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tailcfg/nodecap"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/key"
@@ -303,5 +304,36 @@ func TestInteractiveEnrollment(t *testing.T) {
 	if _, err := openPrivate(ctx, "demo", c, nil, &tsnet.Server{ControlURL: ctl.HTTPTestServer.URL}); !errors.Is(err, errLogin) {
 		t.Fatal("changed node accepted", err)
 	}
+}
 
+func TestPrivateTailnetRequiresLogging(t *testing.T) {
+	isolatedNodeEnv(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ctl := &testcontrol.Server{
+		DERPMap: testRelay(t), Logf: logger.Discard,
+		ModifyFirstMapResponse: func(r *tailcfg.MapResponse, _ *tailcfg.MapRequest) {
+			r.Node.CapMap = tailcfg.NodeCapMap{nodecap.DataPlaneAuditLogs: nil}
+		},
+	}
+	ctl.HTTPTestServer = httptest.NewServer(ctl)
+	t.Cleanup(ctl.HTTPTestServer.Close)
+	cfg := Context{Server: "https://broker.example.ts.net", Broker: "node:nB", TSNet: &TSNetConfig{Hostname: "client"}}
+	for _, setting := range []string{"", "true", "false"} {
+		t.Run("TS_NO_LOGS_NO_SUPPORT="+setting, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			t.Setenv("TS_NO_LOGS_NO_SUPPORT", setting)
+			cl, err := openPrivate(ctx, "demo", cfg, io.Discard, &tsnet.Server{ControlURL: ctl.HTTPTestServer.URL})
+			if cl != nil {
+				defer cl.Close()
+			}
+			if setting == "true" {
+				if err == nil || !strings.Contains(err.Error(), "TS_NO_LOGS_NO_SUPPORT") {
+					t.Fatalf("want actionable logging error, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("enrollment with logging failed: %v", err)
+			}
+		})
+	}
 }
