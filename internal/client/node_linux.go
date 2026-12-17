@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/envknob"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
@@ -87,6 +88,10 @@ func openPrivate(ctx context.Context, name string, c Context, terminal io.Writer
 	ts.Hostname = c.TSNet.Hostname
 	ts.UserLogf = logger.Discard
 	ts.Logf = logger.Discard
+	// Each private command starts its own tsnet node. A disk snapshot can
+	// report Running with no peers before the first live map arrives.
+	// Require a live map before checking the client identity and broker pin.
+	envknob.Setenv("TS_USE_CACHED_NETMAP", "false")
 	lc, err := ts.LocalClient()
 	if err != nil {
 		return nil, errors.New("starting private Tailscale node failed")

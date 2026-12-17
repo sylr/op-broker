@@ -101,8 +101,10 @@ origin, broker pin and client hostname. Changing any of these selects a
 different directory and requires enrollment. Keep directories at 0700,
 files at 0600 and state outside the Nix store, backups and source control.
 Symlinks and unsafe permissions are rejected. Each command starts its
-own node and takes an exclusive lock. Concurrent use of the same state
-fails immediately. Retry after the first command finishes.
+own node and takes an exclusive lock. It reuses the enrolled identity
+and fetches a live peer list from Tailscale before verifying the broker,
+so the control plane must be reachable at startup. Concurrent use of
+the same state fails immediately. Retry after the first command finishes.
 
 ## 3. Grant one synthetic resource
 

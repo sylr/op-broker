@@ -16,11 +16,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"tailscale.com/client/local"
 	"tailscale.com/derp/derpserver"
+	"tailscale.com/ipn/ipnlocal/netmapcache"
 	"tailscale.com/net/netns"
 	"tailscale.com/net/stun/stuntest"
 	"tailscale.com/tailcfg"
@@ -29,6 +31,7 @@ import (
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
+	"tailscale.com/types/netmap"
 
 	"github.com/sylr/op-broker/internal/api"
 	"github.com/sylr/op-broker/internal/opcli"
@@ -130,9 +133,50 @@ func isolatedNodeEnv(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	t.Setenv("TS_NO_LOGS_NO_SUPPORT", "true")
+	t.Setenv("TS_USE_CACHED_NETMAP", "true")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	netns.SetEnabled(false)
 	t.Cleanup(func() { netns.SetEnabled(true) })
+}
+
+// enrollWithEmptyCache models an existing registration whose cached map
+// has enough information to reach Running but no broker peer.
+func enrollWithEmptyCache(t *testing.T, ctx context.Context, ctl *testcontrol.Server, cfg Context) string {
+	t.Helper()
+	ts := &tsnet.Server{ControlURL: ctl.HTTPTestServer.URL}
+	cl, err := openPrivate(ctx, "demo", cfg, io.Discard, ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cl.Close)
+	lc, err := ts.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, _, err := lc.ProfileStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cl.NodeID()
+	cl.Close()
+	dir := filepath.Join(ts.Dir, "profile-data", string(profile.ID), "netmap-cache")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range ctl.AllNodes() {
+		if string(n.StableID) != id {
+			continue
+		}
+		n.CapMap = tailcfg.NodeCapMap{nodecap.CacheNetworkMaps: nil}
+		n.HomeDERP = 1 // testRelay's only region
+		cache := netmapcache.NewCache(netmapcache.FileStore(dir))
+		if err := cache.Store(ctx, &netmap.NetworkMap{SelfNode: n.View(), DERPMap: ctl.DERPMap}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	t.Fatal("enrolled client missing from test control")
+	return ""
 }
 
 func TestPrivateTailnet(t *testing.T) {
@@ -140,6 +184,13 @@ func TestPrivateTailnet(t *testing.T) {
 	defer cancel()
 	isolatedNodeEnv(t)
 	ctl := &testcontrol.Server{AllNodesSameUser: true, DERPMap: testRelay(t), DNSConfig: &tailcfg.DNSConfig{Proxied: true}, MagicDNSDomain: "example.ts.net", Logf: logger.Discard}
+	var restarting atomic.Bool
+	ctl.ModifyFirstMapResponse = func(r *tailcfg.MapResponse, _ *tailcfg.MapRequest) {
+		if r.Node.Hostinfo.Hostname() == "alice" && restarting.Swap(false) {
+			// A cached node can reach Running before the live peer list arrives.
+			time.Sleep(650 * time.Millisecond)
+		}
+	}
 	ctl.HTTPTestServer = httptest.NewServer(ctl)
 	t.Cleanup(ctl.HTTPTestServer.Close)
 	broker := &tsnet.Server{Dir: t.TempDir(), Hostname: "broker", ControlURL: ctl.HTTPTestServer.URL, UserLogf: logger.Discard}
@@ -181,13 +232,7 @@ func TestPrivateTailnet(t *testing.T) {
 		t.Cleanup(cl.Close)
 		return cl
 	}
-	alice := open(cfg, true)
-	id := alice.NodeID()
-	alice.Close()
-	alice = open(cfg, false)
-	if alice.NodeID() != id {
-		t.Fatal("identity changed on restart")
-	}
+	id := enrollWithEmptyCache(t, ctx, ctl, cfg)
 	other := cfg
 	other.TSNet = &TSNetConfig{Hostname: "bob"}
 	bob := open(other, true)
@@ -222,6 +267,13 @@ func TestPrivateTailnet(t *testing.T) {
 	httpSrv := &http.Server{Handler: srv}
 	defer httpSrv.Close()
 	go httpSrv.Serve(tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}))
+	// Simulate a fresh opb process with the default cache setting.
+	t.Setenv("TS_USE_CACHED_NETMAP", "")
+	restarting.Store(true)
+	alice := open(cfg, false)
+	if alice.NodeID() != id {
+		t.Fatal("identity changed on restart")
+	}
 	var unknown x509.UnknownAuthorityError
 	if _, err := alice.Environments(ctx); !errors.As(err, &unknown) {
 		t.Fatalf("untrusted certificate: %v", err)
