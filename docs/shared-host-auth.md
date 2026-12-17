@@ -130,6 +130,12 @@ Reload again. Each rule requires explicit accounts and exact enrolled
 `node:` principals. User and tag principals are rejected. This applies to
 field, item and Environment grants alike. Enrollment alone grants no resource.
 
+To follow a naming convention, replace the `environments` line with
+`environment_names: ["connectivity.*.sandbox.runtime"]`. The star can
+span multiple dot-separated components. Review the [name grant risks](../README.md#1password-environments)
+before enabling automatic access to newly created or renamed Environments.
+The client still reads by ID.
+
 Run the following as both users. Be ready to approve on the Mac. The
 second command sends plaintext to the client and discards stdout.
 

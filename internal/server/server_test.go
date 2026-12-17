@@ -63,7 +63,10 @@ func (f *fakeRunner) EnvironmentList(context.Context, string) ([]api.Environment
 	panic("unexpected Environment inventory")
 }
 
-func (f *fakeRunner) EnvironmentSecrets(context.Context, string, string) ([]api.EnvironmentSecret, error) {
+func (f *fakeRunner) EnvironmentSecrets(_ context.Context, _, id string, allow func(api.Environment) bool) ([]api.EnvironmentSecret, error) {
+	if !allow(api.Environment{ID: id, Name: "demo"}) {
+		return nil, &opcli.Error{Code: api.CodeDenied}
+	}
 	return []api.EnvironmentSecret{{Name: "KEY", Value: new(sentinel), Concealed: new(true)}}, nil
 }
 

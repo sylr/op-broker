@@ -56,7 +56,7 @@ op:
 # "Private" vault, so a grant on op://Private/** must not silently extend to
 # another account's Private vault. List accounts explicitly to grant more.
 #
-# Patterns are case-insensitive. "*" matches one path segment, a final "**"
+# Vault patterns are case-insensitive. "*" matches one path segment, a final "**"
 # matches the rest.
 #   read:  field reads (opb read / inject / run). A field grant covers every
 #          attribute of the field (e.g. ?attribute=otp, but also the TOTP seed).
@@ -67,13 +67,17 @@ op:
 # account answers to both "Employee" and "Private" in op, so grant it by ID
 # (see `op vault list --account <account UUID>`) to cover both spellings.
 #
-# environments: exact 1Password Environment IDs only, independent of vault
-# patterns. Each grants metadata and ALL current and future values. Every
-# process on the device can read them. Use only a trusted single-user node.
+# environments: exact 1Password Environment IDs only.
+# environment_names: case-sensitive whole names. Only "*" is special and
+# matches any text, including dots. Quote patterns in YAML. Grants add up.
+# New and renamed matches immediately expose metadata and ALL current and
+# future values. Prefer IDs for sensitive grants. Vault rules are independent.
+# Every process that can use the authorized node can exercise its grants.
 rules:
   # - principals: ["node:demo"]
   #   accounts: [work]
   #   environments: [aaaaaaaaaaaaaaaaaaaaaaaaaa]
+  #   environment_names: ["connectivity.*.sandbox.runtime"]
 
   # No accounts: work (the default account) only.
   - principals: ["user:sylvain@formance.com"]

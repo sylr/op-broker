@@ -104,11 +104,16 @@ func (p testPeers) WhoIs(ctx context.Context, addr string) (policy.Identity, err
 
 type testInventory struct{ opcli.Runner }
 
+const testEnvironmentName = "connectivity.example.test.runtime"
+
 func (testInventory) EnvironmentList(context.Context, string) ([]api.Environment, error) {
-	return []api.Environment{{ID: "aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "demo"}}, nil
+	return []api.Environment{{ID: "aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: testEnvironmentName}}, nil
 }
 
-func (testInventory) EnvironmentSecrets(context.Context, string, string) ([]api.EnvironmentSecret, error) {
+func (testInventory) EnvironmentSecrets(_ context.Context, _, id string, allow func(api.Environment) bool) ([]api.EnvironmentSecret, error) {
+	if !allow(api.Environment{ID: id, Name: testEnvironmentName}) {
+		return nil, &opcli.Error{Code: api.CodeDenied}
+	}
 	value, concealed := "synthetic-only", true
 	return []api.EnvironmentSecret{{Name: "DEMO", Value: &value, Concealed: &concealed}}, nil
 }
@@ -242,7 +247,7 @@ func TestPrivateTailnet(t *testing.T) {
 	compile := func(ids ...string) *policy.Policy {
 		var rules []policy.Rule
 		if len(ids) > 0 {
-			rules = []policy.Rule{{Principals: []string{"node:" + id}, Accounts: []string{"work"}, Environments: []string{"aaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+			rules = []policy.Rule{{Principals: []string{"node:" + id}, Accounts: []string{"work"}, EnvironmentNames: []string{"connectivity.*.runtime"}}}
 		}
 		p, err := policy.CompilePrivate(rules, []string{"work"}, "work", ids)
 		if err != nil {

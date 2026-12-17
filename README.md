@@ -292,9 +292,10 @@ or account UUID, or not one the broker is configured with).
 Use `opb environment` for 1Password Environments and `opb env` for local
 bundles of vault references. Their grants are independent.
 
-On the Mac, find the ID with `op environment list --account <account-uuid> --format=json`.
-Granting it exposes **every current and future variable**, including
-concealed values, to the matching clients.
+On the Mac, inspect names and IDs with `op environment list --account <account-uuid> --format=json`.
+Grant access by ID with `environments`, by name with `environment_names`,
+or both. Either grant exposes **every current and future variable**,
+including concealed values, to the matching clients.
 
 ```yaml
 op:
@@ -304,7 +305,22 @@ rules:
   - principals: ["node:demo"]
     accounts: [work]
     environments: [aaaaaaaaaaaaaaaaaaaaaaaaaa]
+    environment_names: ["connectivity.*.sandbox.runtime"]
 ```
+
+Name patterns match the entire name, case-sensitively. Quote each pattern
+in YAML. `*` matches zero or more characters, including dots. All other
+characters are literal. For example, `connectivity.*.runtime` matches
+`connectivity.example.test.runtime` and `connectivity.example.sandbox.runtime`.
+It also includes archived connectors and future production runtimes with
+that naming scheme. Use the narrower pattern above for sandbox access.
+
+**Names are mutable.** Creating or renaming an Environment into a matching
+name grants access automatically, including every ID with that name.
+Renaming it out removes name-based access on the next request. Any other
+matching grant, including an explicit ID, still applies. Use IDs when you
+cannot trust everyone who can create or rename Environments. A bare
+`"*"` in `environment_names` grants the entire account's visible inventory.
 
 Both commands return JSON arrays. The second writes plaintext to stdout.
 Pipe it directly to the intended consumer and keep it out of logs.
@@ -328,6 +344,8 @@ Use a Mac CLI supporting [`environment secret list`](https://www.1password.dev/c
 passes `{"id":"…"}` on stdin to `op environment secret list -`. It checks
 the inventory before and after the read, rejecting missing or duplicate
 IDs and case-insensitive collisions with another Environment's name.
+Both checks must authorize the requested ID using the name from that
+inventory and the request's policy snapshot. A prior list is optional.
 These are separate snapshots. Secrets carry no parent ID, so the broker
 relies on `op` honoring the ID and cannot detect transient changes between checks.
 
@@ -350,7 +368,8 @@ Everything not granted is denied. See [`config.example.yaml`](config.example.yam
   not silently extend to another account's. The broker passes `op` the
   account UUID from its own configuration, never anything from the client.
 - `environments` grants exact IDs (26 lowercase letters or digits 2–7).
-  Names and wildcards are rejected. No vault rule grants Environment access.
+  `environment_names` adds [name patterns](#1password-environments).
+  No vault rule grants Environment access.
 - Vault pattern matching is case-insensitive. `*` matches one segment and a final
   `**` matches the rest.
 - A field grant covers every attribute of the field. A grant on a one-time
