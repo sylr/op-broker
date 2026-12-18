@@ -315,7 +315,9 @@ func TestConcurrentEnvironmentReads(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if calls() != strings.Repeat(listArgs+revealArgs+listArgs, 4) {
+	// Each check after a read refreshes the inventory the next read checks
+	// before revealing.
+	if calls() != listArgs+strings.Repeat(revealArgs+listArgs, 4) {
 		t.Fatalf("interleaved calls: %q", calls())
 	}
 }
