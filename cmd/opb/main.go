@@ -30,7 +30,8 @@ The configuration file is --config, then $OPB_CONFIG, then
 $XDG_CONFIG_HOME/op-broker/opb.yaml or ~/.config/op-broker/opb.yaml. The
 active context is --context, then $OPB_CONTEXT, then current_context.
 
-A tsnet context uses a private Linux node. Run opb node login first.
+A tsnet context uses a private Linux node, kept running by opb daemon.
+Start the daemon, then run opb node login.
 Server, broker and allow-non-tailnet overrides are rejected for that context.
 
 For other contexts, flags override environment variables ($OPB_SERVER, $OPB_BROKER,
@@ -167,7 +168,7 @@ func newRootCmd(g *globals) *cobra.Command {
 	}
 	ctxCmd := newContextCmd(g)
 	ctxCmd.GroupID = "config"
-	root.AddCommand(ctxCmd, newNodeCmd(g), newVersionCmd())
+	root.AddCommand(ctxCmd, newNodeCmd(g), newDaemonCmd(g), newVersionCmd())
 	return root
 }
 
@@ -327,7 +328,7 @@ func (g *globals) connect(ctx context.Context, pin client.Pin) (*client.Client, 
 	}
 	if c := g.cfg.Contexts[s.context]; c.TSNet != nil {
 		c.Account = s.account
-		return client.OpenPrivate(ctx, s.context, c, false)
+		return client.OpenPrivate(s.context, c)
 	}
 	opts := client.Options{AllowNonTailnet: s.allowNonTailnet, Account: s.account}
 	if !s.allowNonTailnet {
@@ -357,12 +358,21 @@ func newNodeCmd(g *globals) *cobra.Command {
 				if cfg.TSNet == nil {
 					return errors.New("select a context with tsnet configured")
 				}
-				c, err := client.OpenPrivate(cmd.Context(), s.context, cfg, action == "login")
-				if err != nil {
+				var id string
+				if action == "login" {
+					tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
+					if err != nil {
+						return errors.New("node login requires a controlling terminal")
+					}
+					defer tty.Close()
+					id, err = client.NodeLogin(cmd.Context(), s.context, cfg, tty)
+					if err != nil {
+						return err
+					}
+				} else if id, err = client.NodeStatus(cmd.Context(), s.context, cfg); err != nil {
 					return err
 				}
-				defer c.Close()
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), c.NodeID())
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), id)
 				return err
 			},
 		})

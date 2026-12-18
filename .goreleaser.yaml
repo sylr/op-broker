@@ -90,6 +90,7 @@ archives:
   - LICENSE*
   - opb.example.yaml
   - completions/*
+  - contrib/systemd/*
 
 # macOS: client and server, plus what the server needs to be set up. This is
 # the archive the Homebrew cask installs.
@@ -135,6 +136,10 @@ nfpms:
       mode: 0644
   - src: ./opb.example.yaml
     dst: /usr/share/doc/opb/opb.example.yaml
+    file_info:
+      mode: 0644
+  - src: ./contrib/systemd/opb-daemon.service
+    dst: /usr/lib/systemd/user/opb-daemon.service
     file_info:
       mode: 0644
   - src: ./completions/opb.bash

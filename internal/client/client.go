@@ -75,23 +75,14 @@ type Options struct {
 
 // Client is an opbd client.
 type Client struct {
-	base     *url.URL
-	hc       *http.Client
-	account  string
-	nodeID   string
-	shutdown func()
+	base    *url.URL
+	hc      *http.Client
+	account string
 }
 
-// NodeID returns the stable ID of the private client node.
-func (c *Client) NodeID() string { return c.nodeID }
-
-// Close releases any private node and its state lock.
+// Close closes idle connections.
 func (c *Client) Close() {
 	c.hc.CloseIdleConnections()
-	if c.shutdown != nil {
-		c.shutdown()
-		c.shutdown = nil
-	}
 }
 
 // New returns a client for the server at addr (a URL or a bare host name).
@@ -209,6 +200,14 @@ func (c *Client) post(ctx context.Context, path string, reqBody any) ([]byte, er
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		// Report the opb daemon's diagnosis without the URL around it.
+		var de *DaemonError
+		if errors.As(err, &de) {
+			return nil, de
+		}
+		if errors.Is(err, errDaemonDown) {
+			return nil, errDaemonDown
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()

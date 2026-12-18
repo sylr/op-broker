@@ -352,6 +352,8 @@ func TestPrivateCLI(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
+	// No daemon listens here.
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	path := filepath.Join(dir, "client.yaml")
 	if err := os.WriteFile(path, []byte(`current_context: demo
 contexts:
@@ -369,7 +371,7 @@ bundles:
 		t.Fatal(err)
 	}
 	env := map[string]string{"OPB_CONFIG": path}
-	want := "node login"
+	want := "opb daemon is not running"
 	if runtime.GOOS != "linux" {
 		want = "require Linux"
 	}
