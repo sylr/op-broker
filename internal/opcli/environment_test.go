@@ -12,13 +12,16 @@ import (
 )
 
 // fakeEnvOp lists the inventory in $DIR/inventory, or fails if $DIR/fail
-// exists. It logs each call to $DIR/calls, and after a reveal moves
+// exists, or spins until killed if $DIR/hang exists. It logs each call to $DIR/calls, and after a reveal moves
 // $DIR/after over the inventory if it exists, to model a rename during the
 // read.
 const fakeEnvOp = `#!/bin/sh
 echo "$1 $2" >> "$DIR/calls"
 case "$1 $2" in
-  "environment list") [ -f "$DIR/fail" ] && exit 1; cat "$DIR/inventory" ;;
+  "environment list")
+    [ -f "$DIR/fail" ] && exit 1
+    if [ -f "$DIR/hang" ]; then while :; do :; done; fi
+    cat "$DIR/inventory" ;;
   "environment secret")
     cat >/dev/null
     [ -f "$DIR/after" ] && mv "$DIR/after" "$DIR/inventory"
@@ -94,6 +97,9 @@ func TestEnvironmentReadCalls(t *testing.T) {
 	read(envAccount, "secret list", "warm read")
 	*clock = clock.Add(InventoryTTL)
 	read(envAccount, "list secret list", "expired cache")
+	// A clock moved back does not make an inventory recent.
+	*clock = clock.Add(-time.Second)
+	read(envAccount, "list secret list", "clock moved back")
 	// Listing refreshes the cache.
 	*clock = clock.Add(InventoryTTL)
 	if _, err := e.EnvironmentList(ctx, envAccount); err != nil {
@@ -214,4 +220,33 @@ func TestEnvironmentReadFailedList(t *testing.T) {
 // clashJSON holds envID and another Environment named like it.
 func clashJSON() string {
 	return `[{"id":"` + envID + `","name":"app"},{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbb","name":"` + strings.ToUpper(envID) + `"}]`
+}
+
+func TestEnvironmentReadCancelled(t *testing.T) {
+	all := func(api.Environment) bool { return true }
+	e, dir, _ := newEnvFake(t, inventoryJSON("app"))
+	if _, err := e.EnvironmentSecrets(context.Background(), envAccount, envID, all); err != nil {
+		t.Fatal(err)
+	}
+	calls(t, dir)
+	// A warm read cancelled during the check after the reveal returns no
+	// values, drops the cache and releases the queue slot.
+	writeFile(t, dir, "hang", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if got, err := e.EnvironmentSecrets(ctx, envAccount, envID, all); err == nil || got != nil {
+		t.Fatalf("cancelled read: %v, %v", got, err)
+	}
+	if got := strings.Join(calls(t, dir), " "); got != "secret list" {
+		t.Fatalf("cancelled read: got calls %q", got)
+	}
+	if err := os.Remove(filepath.Join(dir, "hang")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.EnvironmentSecrets(context.Background(), envAccount, envID, all); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(calls(t, dir), " "); got != "list secret list" {
+		t.Fatalf("after a cancelled read: got calls %q", got)
+	}
 }

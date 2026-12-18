@@ -47,7 +47,8 @@ func (e *Exec) inventory(ctx context.Context, account string) ([]api.Environment
 	if err != nil {
 		return nil, &Error{Code: api.CodeOpFailed}
 	}
-	e.inventories[account] = cachedInventory{envs: slices.Clone(envs), at: e.now()}
+	// Round(0) drops the monotonic reading: it stops while a Mac sleeps.
+	e.inventories[account] = cachedInventory{envs: slices.Clone(envs), at: e.now().Round(0)}
 	return envs, nil
 }
 
@@ -56,7 +57,7 @@ func (e *Exec) inventory(ctx context.Context, account string) ([]api.Environment
 // on a fresh one, so that a new Environment or a new matching name is
 // usable at once. The caller holds the queue slot.
 func (e *Exec) checkBefore(ctx context.Context, account, id string, allow func(api.Environment) bool) error {
-	if c, ok := e.inventories[account]; ok && e.now().Sub(c.at) < InventoryTTL {
+	if c, ok := e.inventories[account]; ok && recent(e.now().Round(0).Sub(c.at)) {
 		if checkEnvironment(c.envs, id, allow) == nil {
 			return nil
 		}
@@ -66,6 +67,12 @@ func (e *Exec) checkBefore(ctx context.Context, account, id string, allow func(a
 		return err
 	}
 	return checkEnvironment(envs, id, allow)
+}
+
+// recent reports whether an inventory of this wall-clock age may be reused.
+// A negative age means the clock moved back.
+func recent(age time.Duration) bool {
+	return age >= 0 && age < InventoryTTL
 }
 
 // EnvironmentSecrets keeps the inventory checks and the reveal in one queue
