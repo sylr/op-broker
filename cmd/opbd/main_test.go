@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/tls"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,6 +28,52 @@ func TestUserLogf(t *testing.T) {
 		if got := strings.Contains(stderr.String(), url); got != toStderr {
 			t.Errorf("toStderr=%v: URL on stderr = %v: %q", toStderr, got, stderr.String())
 		}
+	}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+func TestPrivateUserLogf(t *testing.T) {
+	const url = "https://login.tailscale.com/a/0123456789"
+	noTTY := func() (io.WriteCloser, error) { return nil, os.ErrNotExist }
+	for _, tc := range []struct {
+		name            string
+		tty             bool
+		stderrIsPrivate bool
+		wantTTY         bool
+		wantStderr      bool
+	}{
+		{name: "terminal", tty: true, stderrIsPrivate: true, wantTTY: true},
+		{name: "no terminal, separate stderr", stderrIsPrivate: true, wantStderr: true},
+		{name: "no terminal, stderr is the audit log"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var log, stderr, term bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&log, nil))
+			open := noTTY
+			if tc.tty {
+				open = func() (io.WriteCloser, error) { return nopWriteCloser{&term}, nil }
+			}
+			logf := privateUserLogf(logger, &stderr, tc.stderrIsPrivate, open)
+			logf("To start this tsnet server, go to: %s", url)
+			logf("To start this tsnet server, go to: %s", url)
+
+			if strings.Contains(log.String(), url) {
+				t.Errorf("audit log has the URL: %s", log.String())
+			}
+			if got := strings.Contains(term.String(), url); got != tc.wantTTY {
+				t.Errorf("URL on terminal = %v: %q", got, term.String())
+			}
+			if got := strings.Contains(stderr.String(), url); got != tc.wantStderr {
+				t.Errorf("URL on stderr = %v: %q", got, stderr.String())
+			}
+			wantWarn := !tc.wantTTY && !tc.wantStderr
+			if got := strings.Count(log.String(), "login URL"); got != map[bool]int{true: 1}[wantWarn] {
+				t.Errorf("withheld warnings = %d, want once only when the URL went nowhere: %s", got, log.String())
+			}
+		})
 	}
 }
 

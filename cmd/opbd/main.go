@@ -105,15 +105,9 @@ func run(configPath string, verbose bool) error {
 		Logf:     func(string, ...any) {},
 	}
 	if cfg.PrivateNodes != nil {
-		// A first-login URL belongs on the operator's terminal, never in the audit log.
-		ts.UserLogf = func(format string, args ...any) {
-			tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
-			if err == nil {
-				defer tty.Close()
-				fmt.Fprintln(tty, fmt.Sprintf(format, args...))
-			}
-		}
-	} else if verbose {
+		ts.UserLogf = privateUserLogf(logger, os.Stderr, cfg.LogFile != "", openTTY)
+	}
+	if verbose {
 		ts.Logf = func(format string, args ...any) {
 			logger.Debug(fmt.Sprintf(format, args...), slog.String("component", "tsnet"))
 		}
@@ -271,6 +265,34 @@ func userLogf(logger *slog.Logger, stderr io.Writer, toStderr bool) func(string,
 			fmt.Fprintln(stderr, "opbd:", msg)
 		}
 	}
+}
+
+// privateUserLogf keeps tsnet's user messages, which carry the login URL, out
+// of the audit log. They go to the controlling terminal or, without one (as
+// under the LaunchAgent), to stderr when stderr is not the audit log. When it
+// is, the audit log only records, once, that a login is waiting.
+func privateUserLogf(logger *slog.Logger, stderr io.Writer, stderrIsPrivate bool, tty func() (io.WriteCloser, error)) func(string, ...any) {
+	var once sync.Once
+	return func(format string, args ...any) {
+		msg := fmt.Sprintf(format, args...)
+		if tty, err := tty(); err == nil {
+			defer tty.Close()
+			fmt.Fprintln(tty, "opbd:", msg)
+			return
+		}
+		if stderrIsPrivate {
+			fmt.Fprintln(stderr, "opbd:", msg)
+			return
+		}
+		once.Do(func() {
+			logger.Warn("tsnet messages withheld from the audit log; set log_file or run opbd from a terminal to see the tailnet login URL",
+				slog.String("component", "tsnet"))
+		})
+	}
+}
+
+func openTTY() (io.WriteCloser, error) {
+	return os.OpenFile("/dev/tty", os.O_WRONLY, 0)
 }
 
 // tsWhoIs adapts the tsnet local client to server.WhoIser.
