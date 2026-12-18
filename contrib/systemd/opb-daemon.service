@@ -1,0 +1,21 @@
+# systemd user unit for the opb daemon, which keeps the private Tailscale
+# node of each tsnet context running. The deb and rpm packages install it in
+# /usr/lib/systemd/user. Enable it as each user:
+#   systemctl --user enable --now opb-daemon
+# For another opb path, or to pass --config, override ExecStart with
+#   systemctl --user edit opb-daemon
+[Unit]
+Description=op-broker private node daemon (opb daemon)
+Documentation=https://github.com/sylr/op-broker/blob/master/docs/shared-host-auth.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/opb daemon
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

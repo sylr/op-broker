@@ -1,7 +1,6 @@
 package client
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,9 +10,9 @@ import (
 	"syscall"
 )
 
-var errLogin = errors.New("private node unavailable: run opb node login for this context")
+var errLogin = &DaemonError{Code: codeNotLoggedIn}
 
-// lockState reserves one private node for the lifetime of a command. The
+// lockState reserves one private node for the lifetime of the daemon's node. The
 // directory itself is the lock, so no additional lock file can be substituted.
 func lockState(name string, c Context, create bool) (*os.File, error) {
 	base := os.Getenv("XDG_STATE_HOME")
@@ -27,8 +26,7 @@ func lockState(name string, c Context, create bool) (*os.File, error) {
 	if !filepath.IsAbs(base) || filepath.Clean(base) != base {
 		return nil, errors.New("private nodes require an absolute, clean state path")
 	}
-	key := sha256.Sum256([]byte(strings.Join([]string{name, c.Server, c.Broker, c.TSNet.Hostname}, "\x00")))
-	path := filepath.Join(base, "op-broker", fmt.Sprintf("%x", key))
+	path := filepath.Join(base, "op-broker", stateKey(name, c))
 	// Check each parent before creating or trusting anything under it. A
 	// foreign user cannot replace entries in a trusted sticky parent like /tmp.
 	// A root-owned symlink among the parents (/home -> /var/home on Fedora
@@ -76,7 +74,7 @@ func lockState(name string, c Context, create bool) (*os.File, error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
-		return nil, errors.New("cannot lock private node state (another command may be running)")
+		return nil, errors.New("cannot lock private node state (is another opb daemon running?)")
 	}
 	err = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

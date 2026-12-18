@@ -155,7 +155,8 @@ contacts the broker or looks up Environment IDs.
 ### Client
 
 On a shared Linux host, follow the [private node guide](docs/shared-host-auth.md)
-instead of setting `OPB_SERVER`. Private contexts reject server, broker and
+instead of setting `OPB_SERVER`. Each user runs `opb daemon`, which keeps
+their private node running. Private contexts reject server, broker and
 allow-non-tailnet overrides, including for pinned bundles.
 
 ```sh
