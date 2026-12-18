@@ -44,6 +44,10 @@ rules: []
 ```
 
 Run `opbd` in a terminal to sign in, then install the LaunchAgent.
+If the broker needs to sign in again without a terminal, the sign-in URL
+goes to stderr, which is the LaunchAgent's stderr log. It never goes into
+the audit log. When stderr is the audit log, the audit log only records
+that the URL was withheld.
 Verify the broker's own stable node ID and actual MagicDNS name in the
 admin console. The Mac's system daemon has a separate identity. If the
 name differs, update the config and restart. The broker obtains and
@@ -79,6 +83,14 @@ The private node uses [Tailscale's standard logging settings](https://tailscale.
 If your tailnet requires logging, leave `TS_NO_LOGS_NO_SUPPORT` unset or
 set it to `false` for login and subsequent commands. An explicit opt-out
 is honored and prevents connection on those tailnets.
+
+Tailscale's own log records sign-in URLs, on both the clients and the
+broker. It buffers them in `tailscaled.log1.txt` and `tailscaled.log2.txt`
+in the node's state directory, with mode 0600, and uploads them to
+Tailscale unless logging is turned off. Turning logging off stops the
+upload but not these files. `opb` and `opbd` cannot filter this log.
+Treat the files like the node key, and remove them along with the
+rest of a node's state.
 
 Run both commands separately as each user.
 

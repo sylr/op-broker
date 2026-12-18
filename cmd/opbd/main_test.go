@@ -56,7 +56,7 @@ func TestPrivateUserLogf(t *testing.T) {
 			if tc.tty {
 				open = func() (io.WriteCloser, error) { return nopWriteCloser{&term}, nil }
 			}
-			logf := privateUserLogf(logger, &stderr, tc.stderrIsPrivate, open)
+			logf := privateUserLogf(logger, &stderr, func() bool { return tc.stderrIsPrivate }, open)
 			logf("To start this tsnet server, go to: %s", url)
 			logf("To start this tsnet server, go to: %s", url)
 
@@ -74,6 +74,54 @@ func TestPrivateUserLogf(t *testing.T) {
 				t.Errorf("withheld warnings = %d, want once only when the URL went nowhere: %s", got, log.String())
 			}
 		})
+	}
+}
+
+func TestSeparateFrom(t *testing.T) {
+	dir := t.TempDir()
+	audit := filepath.Join(dir, "audit.log")
+	other := filepath.Join(dir, "stderr.log")
+	for _, p := range []string{audit, other} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(p string) *os.File {
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+	closed := open(other)
+	closed.Close()
+	for _, tc := range []struct {
+		name    string
+		stderr  io.Writer
+		logFile string
+		want    bool
+	}{
+		{name: "separate files", stderr: open(other), logFile: audit, want: true},
+		{name: "stderr redirected into the audit log", stderr: open(audit), logFile: audit},
+		{name: "audit log is stderr", stderr: open(other)},
+		{name: "stderr cannot be inspected", stderr: closed, logFile: audit},
+		{name: "audit log missing", stderr: open(other), logFile: filepath.Join(dir, "gone.log")},
+	} {
+		if got := separateFrom(tc.stderr, tc.logFile); got != tc.want {
+			t.Errorf("%s: separateFrom = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// End to end: with stderr aliasing the audit log, the URL stays out of it.
+	const url = "https://login.tailscale.com/a/0123456789"
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	noTTY := func() (io.WriteCloser, error) { return nil, os.ErrNotExist }
+	cfg := &config.Config{LogFile: audit, PrivateNodes: &config.PrivateNodes{ServerName: "op-broker.example.ts.net"}}
+	user, _ := tsnetLogs(logger, open(audit), cfg, false, noTTY)
+	user("To start this tsnet server, go to: %s", url)
+	if b, err := os.ReadFile(audit); err != nil || strings.Contains(string(b), url) {
+		t.Fatalf("audit log has the URL (err %v): %q", err, b)
 	}
 }
 

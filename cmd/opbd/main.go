@@ -264,7 +264,7 @@ func userLogf(logger *slog.Logger, stderr io.Writer, toStderr bool) func(string,
 func tsnetLogs(logger *slog.Logger, stderr io.Writer, cfg *config.Config, verbose bool, tty func() (io.WriteCloser, error)) (user, backend func(string, ...any)) {
 	backend = func(string, ...any) {}
 	if cfg.PrivateNodes != nil {
-		return privateUserLogf(logger, stderr, cfg.LogFile != "", tty), backend
+		return privateUserLogf(logger, stderr, func() bool { return separateFrom(stderr, cfg.LogFile) }, tty), backend
 	}
 	if verbose {
 		backend = func(format string, args ...any) {
@@ -278,7 +278,9 @@ func tsnetLogs(logger *slog.Logger, stderr io.Writer, cfg *config.Config, verbos
 // of the audit log. They go to the controlling terminal or, without one (as
 // under the LaunchAgent), to stderr when stderr is not the audit log. When it
 // is, the audit log only records, once, that a login is waiting.
-func privateUserLogf(logger *slog.Logger, stderr io.Writer, stderrIsPrivate bool, tty func() (io.WriteCloser, error)) func(string, ...any) {
+// stderrIsPrivate is asked at each message, so a rotated or redirected log
+// is seen as it is then.
+func privateUserLogf(logger *slog.Logger, stderr io.Writer, stderrIsPrivate func() bool, tty func() (io.WriteCloser, error)) func(string, ...any) {
 	var once sync.Once
 	return func(format string, args ...any) {
 		msg := fmt.Sprintf(format, args...)
@@ -287,7 +289,7 @@ func privateUserLogf(logger *slog.Logger, stderr io.Writer, stderrIsPrivate bool
 			fmt.Fprintln(tty, "opbd:", msg)
 			return
 		}
-		if stderrIsPrivate {
+		if stderrIsPrivate() {
 			fmt.Fprintln(stderr, "opbd:", msg)
 			return
 		}
@@ -296,6 +298,26 @@ func privateUserLogf(logger *slog.Logger, stderr io.Writer, stderrIsPrivate bool
 				slog.String("component", "tsnet"))
 		})
 	}
+}
+
+// separateFrom reports whether stderr is known not to be the audit log file.
+// A log_file alone is not enough: stderr can be redirected into that same
+// file. An unset log_file means the audit log is stderr. A stderr that is not
+// a file is kept apart (tests); one that cannot be inspected is not.
+func separateFrom(stderr io.Writer, logFile string) bool {
+	if logFile == "" {
+		return false
+	}
+	f, ok := stderr.(interface{ Stat() (os.FileInfo, error) })
+	if !ok {
+		return true
+	}
+	errInfo, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	logInfo, err := os.Stat(logFile)
+	return err == nil && !os.SameFile(errInfo, logInfo)
 }
 
 func openTTY() (io.WriteCloser, error) {
