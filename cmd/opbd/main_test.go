@@ -77,6 +77,29 @@ func TestPrivateUserLogf(t *testing.T) {
 	}
 }
 
+func TestTSNetLogsVerbose(t *testing.T) {
+	const url = "https://login.tailscale.com/a/0123456789"
+	noTTY := func() (io.WriteCloser, error) { return nil, os.ErrNotExist }
+	for _, tc := range []struct {
+		name    string
+		private *config.PrivateNodes
+		want    bool
+	}{
+		{name: "ordinary", want: true},
+		{name: "private", private: &config.PrivateNodes{ServerName: "op-broker.example.ts.net"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var log, stderr bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			_, backend := tsnetLogs(logger, &stderr, &config.Config{PrivateNodes: tc.private}, true, noTTY)
+			backend("AuthURL is %v", url)
+			if got := strings.Contains(log.String(), url); got != tc.want {
+				t.Errorf("-verbose backend log has the URL = %v, want %v: %s", got, tc.want, log.String())
+			}
+		})
+	}
+}
+
 func TestReloadPolicy(t *testing.T) {
 	const doc = `
 op:

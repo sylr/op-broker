@@ -100,18 +100,8 @@ func run(configPath string, verbose bool) error {
 	ts := &tsnet.Server{
 		Hostname: cfg.Hostname,
 		Dir:      cfg.StateDir,
-		// UserLogf prints the login URL when no TS_AUTHKEY is set.
-		UserLogf: userLogf(logger, os.Stderr, cfg.LogFile != ""),
-		Logf:     func(string, ...any) {},
 	}
-	if cfg.PrivateNodes != nil {
-		ts.UserLogf = privateUserLogf(logger, os.Stderr, cfg.LogFile != "", openTTY)
-	}
-	if verbose {
-		ts.Logf = func(format string, args ...any) {
-			logger.Debug(fmt.Sprintf(format, args...), slog.String("component", "tsnet"))
-		}
-	}
+	ts.UserLogf, ts.Logf = tsnetLogs(logger, os.Stderr, cfg, verbose, openTTY)
 	defer ts.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -265,6 +255,23 @@ func userLogf(logger *slog.Logger, stderr io.Writer, toStderr bool) func(string,
 			fmt.Fprintln(stderr, "opbd:", msg)
 		}
 	}
+}
+
+// tsnetLogs returns tsnet's UserLogf, which prints the login URL when no
+// TS_AUTHKEY is set, and its backend Logf, enabled by -verbose. In private
+// mode the backend log stays off: it also carries the login URL ("AuthURL
+// is …" in controlclient), which must stay out of the audit log.
+func tsnetLogs(logger *slog.Logger, stderr io.Writer, cfg *config.Config, verbose bool, tty func() (io.WriteCloser, error)) (user, backend func(string, ...any)) {
+	backend = func(string, ...any) {}
+	if cfg.PrivateNodes != nil {
+		return privateUserLogf(logger, stderr, cfg.LogFile != "", tty), backend
+	}
+	if verbose {
+		backend = func(format string, args ...any) {
+			logger.Debug(fmt.Sprintf(format, args...), slog.String("component", "tsnet"))
+		}
+	}
+	return userLogf(logger, stderr, cfg.LogFile != ""), backend
 }
 
 // privateUserLogf keeps tsnet's user messages, which carry the login URL, out
