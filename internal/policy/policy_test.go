@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sylr/op-broker/internal/api"
 	"github.com/sylr/op-broker/internal/ref"
 )
 
@@ -196,12 +197,12 @@ func TestEnvironmentGrants(t *testing.T) {
 		{Principals: []string{"tag:ci"}, Accounts: []string{"personal"}, Environments: []string{id}},
 		{Principals: []string{"tag:ci"}, Read: []string{"op://**"}, Items: []string{"op://*/*"}},
 	})
-	if !p.Environments(otherUser, "work")[id] || !p.Environments(ciByOwner, "personal")[id] {
+	if !p.Environments(otherUser, "work").IDs[id] || !p.Environments(ciByOwner, "personal").IDs[id] {
 		t.Fatal("explicit grant missing")
 	}
 	tagged := otherUser
 	tagged.Tags = []string{"tag:ci"}
-	if len(p.Environments(tagged, "work")) != 0 || len(p.Environments(otherUser, "personal")) != 0 || len(p.Environments(Identity{}, "work")) != 0 {
+	if len(p.Environments(tagged, "work").IDs) != 0 || len(p.Environments(otherUser, "personal").IDs) != 0 || len(p.Environments(Identity{}, "work").IDs) != 0 {
 		t.Fatal("combined unrelated grants")
 	}
 	if p.AllowField(otherUser, "work", mustRef(t, "op://Dev/key/field")) || p.AllowItem(otherUser, "work", "Dev", "key") {
@@ -211,6 +212,52 @@ func TestEnvironmentGrants(t *testing.T) {
 		_, err := Compile([]Rule{{Principals: []string{"node:demo"}, Environments: []string{bad}}}, accounts, "work")
 		if err == nil || err.Error() != fmt.Sprintf("rule 0: invalid Environment ID %q", bad) {
 			t.Errorf("invalid ID %q: got %v", bad, err)
+		}
+	}
+}
+
+func TestEnvironmentNames(t *testing.T) {
+	const explicit = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	p := mustCompile(t, []Rule{
+		{Principals: []string{"node:nEVE"}, Environments: []string{explicit}},
+		{Principals: []string{"node:nEVE"}, EnvironmentNames: []string{
+			"connectivity.*.runtime", "*.demo.*.smoke", "tools.*.sandbox*.seed", "prefix-*", "Demo [a+b]?",
+		}},
+	})
+	grants := p.Environments(otherUser, "work")
+	for _, tt := range []struct {
+		name string
+		want bool
+	}{
+		{"connectivity.example.test.runtime", true},
+		{"connectivity.archive-example.sandbox-eu.runtime", true},
+		{"connectivity.example.test.seed", false},
+		{"connectivity.example.test.runtime.old", false},
+		{"other.connectivity.example.test.runtime", false},
+		{"Connectivity.example.test.runtime", false},
+		{"connectivityXexample.testYruntime", false},
+		{"tools.demo.test.smoke", true},
+		{"tools.example.sandbox.seed", true},
+		{"tools.example.sandbox-eu.seed", true},
+		{"tools.example.prod.seed", false},
+		{"prefix-abc", true},
+		{"Demo [a+b]?", true},
+		{"Demo aa", false},
+	} {
+		env := api.Environment{ID: "bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: tt.name}
+		if grants.Allows(env) != tt.want {
+			t.Errorf("name %q: want grant %t", tt.name, tt.want)
+		}
+		if p.Environments(devbox, "work").Allows(env) || p.Environments(otherUser, "personal").Allows(env) {
+			t.Errorf("name %q granted outside principal or account", tt.name)
+		}
+	}
+	if !grants.Allows(api.Environment{ID: explicit, Name: "unrelated"}) {
+		t.Fatal("name grants replaced explicit ID grant")
+	}
+	for _, bad := range []string{"", "  ", "bad\x00name"} {
+		if _, err := Compile([]Rule{{Principals: []string{"node:nEVE"}, EnvironmentNames: []string{bad}}}, accounts, "work"); err == nil {
+			t.Errorf("accepted invalid name pattern %q", bad)
 		}
 	}
 }

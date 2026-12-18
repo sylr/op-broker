@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	"tailscale.com/util/dnsname"
 
 	"github.com/sylr/op-broker/internal/api"
 	"github.com/sylr/op-broker/internal/ref"
@@ -31,13 +33,39 @@ type Config struct {
 
 // Context describes how to reach one broker.
 type Context struct {
-	Server          string `yaml:"server"`
-	Broker          string `yaml:"broker"`
-	AllowNonTailnet bool   `yaml:"allow_non_tailnet"`
+	TSNet           *TSNetConfig `yaml:"tsnet"`
+	Server          string       `yaml:"server"`
+	Broker          string       `yaml:"broker"`
+	AllowNonTailnet bool         `yaml:"allow_non_tailnet"`
 	// Account is the alias or UUID, on this broker, of the account to read
 	// from when --account and OPB_ACCOUNT are not set. Empty means the
 	// broker's default account.
 	Account string `yaml:"account"`
+}
+
+// TSNetConfig opts into a private, persistent Linux client node.
+type TSNetConfig struct {
+	Hostname string `yaml:"hostname"`
+}
+
+func (c Context) validatePrivate() error {
+	if c.TSNet == nil || dnsname.ValidLabel(c.TSNet.Hostname) != nil {
+		return errors.New("tsnet needs a valid single-label hostname")
+	}
+	id, ok := strings.CutPrefix(c.Broker, "node:")
+	if !ok || !api.ValidNodeID(id) || c.AllowNonTailnet {
+		return errors.New("tsnet requires an exact node: broker pin and tailnet verification")
+	}
+	u, err := url.Parse(c.Server)
+	if err != nil || c.Server != "https://"+u.Host || !api.ValidServerName(u.Hostname()) || strings.HasSuffix(u.Host, ":") {
+		return errors.New("tsnet requires an HTTPS origin with the broker's full DNS name")
+	}
+	if u.Port() != "" {
+		if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+			return errors.New("invalid tsnet broker port")
+		}
+	}
+	return nil
 }
 
 // Bundle is a named set of environment variables to populate with secrets.
@@ -159,7 +187,18 @@ func ParseConfig(b []byte) (*Config, error) {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 
+	// Distinguish an omitted tsnet block from explicit null, which would
+	// otherwise silently select the system daemon.
+	var fields struct {
+		Contexts map[string]map[string]yaml.Node `yaml:"contexts"`
+	}
+	if err := yaml.Unmarshal(b, &fields); err != nil {
+		return nil, err
+	}
 	for name, c := range cfg.Contexts {
+		if _, present := fields.Contexts[name]["tsnet"]; present && c.TSNet == nil {
+			return nil, fmt.Errorf("context %q: tsnet must be a mapping", name)
+		}
 		if !configName.MatchString(name) {
 			return nil, fmt.Errorf("invalid context name %q", name)
 		}
@@ -167,6 +206,11 @@ func ParseConfig(b []byte) (*Config, error) {
 		// must never apply to the default server instead.
 		if c.Server == "" {
 			return nil, fmt.Errorf("context %q: server is required", name)
+		}
+		if c.TSNet != nil {
+			if err := c.validatePrivate(); err != nil {
+				return nil, fmt.Errorf("context %q: %w", name, err)
+			}
 		}
 		if c.Broker != "" {
 			if _, err := parseBroker(c.Broker); err != nil {

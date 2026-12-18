@@ -36,8 +36,9 @@ const (
 type Runner interface {
 	// EnvironmentList returns the full account inventory for filtering.
 	EnvironmentList(ctx context.Context, account string) ([]api.Environment, error)
-	// EnvironmentSecrets reveals one Environment by exact ID.
-	EnvironmentSecrets(ctx context.Context, account, id string) ([]api.EnvironmentSecret, error)
+	// EnvironmentSecrets checks allow against the inventory entry for id
+	// before revealing it and again before returning the values.
+	EnvironmentSecrets(ctx context.Context, account, id string, allow func(api.Environment) bool) ([]api.EnvironmentSecret, error)
 	// Read returns the value of a field.
 	Read(ctx context.Context, account string, r ref.Ref) ([]byte, error)
 	// ItemGet returns the JSON representation of a whole item.

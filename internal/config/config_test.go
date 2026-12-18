@@ -165,3 +165,35 @@ func TestLoadPermissions(t *testing.T) {
 		t.Error("Load accepted a config in a world-writable directory")
 	}
 }
+
+func TestPrivatePolicy(t *testing.T) {
+	if _, _, err := Parse([]byte("private_nodes: null\n" + valid)); err == nil {
+		t.Fatal("null private mode enabled legacy access")
+	}
+	const doc = `private_nodes:
+  server_name: op-broker.example.ts.net
+  clients: [nAlice, nBob]
+op:
+  accounts:
+    work: ABCDEFGHIJKLMNOPQRSTUVWXYZ
+rules:
+  - principals: ["node:nAlice"]
+    accounts: [work]
+    read: ["op://Dev/**"]
+`
+	if _, _, err := Parse([]byte(doc)); err != nil {
+		t.Fatal(err)
+	}
+	for old, values := range map[string][]string{
+		"node:nAlice":              {"user:alice", "tag:shared", "node:nShared", "node:nAlice\", \"user:alice"},
+		"[nAlice, nBob]":           {"[nAlice, nAlice]", "[nAlice, '']", "[nAlice, 'tag:test']", "[]"},
+		"op-broker.example.ts.net": {"localhost", "*.ts.net", "127.0.0.1", ""},
+		"accounts: [work]":         {"accounts: []"},
+	} {
+		for _, v := range values {
+			if _, _, err := Parse([]byte(strings.Replace(doc, old, v, 1))); err == nil {
+				t.Errorf("accepted %s", v)
+			}
+		}
+	}
+}

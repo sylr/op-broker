@@ -10,6 +10,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -21,6 +22,7 @@ import (
 type Identity struct {
 	LoginName string   // owner of the node; ignored for tagged nodes
 	StableID  string   // Node.StableID
+	Expired   bool     // node key has expired
 	NodeName  string   // Node.ComputedName, for logs only
 	Tags      []string // ACL tags, e.g. "tag:ci"
 }
@@ -34,15 +36,50 @@ type Rule struct {
 	Principals []string `yaml:"principals"`
 	// Accounts lists the aliases of the accounts the rule applies to. Empty
 	// means the default account only.
-	Accounts     []string `yaml:"accounts"`
-	Read         []string `yaml:"read"`
-	Items        []string `yaml:"items"`
-	Environments []string `yaml:"environments"`
+	Accounts         []string `yaml:"accounts"`
+	Read             []string `yaml:"read"`
+	Items            []string `yaml:"items"`
+	Environments     []string `yaml:"environments"`
+	EnvironmentNames []string `yaml:"environment_names"`
 }
 
 // Policy is a compiled, validated set of rules.
 type Policy struct {
-	rules []rule
+	clients map[string]bool // nil for ordinary deployments
+	rules   []rule
+}
+
+// CompilePrivate validates enrollment and grants as a single immutable snapshot.
+func CompilePrivate(rules []Rule, accounts []string, defaultAccount string, clients []string) (*Policy, error) {
+	p, err := Compile(rules, accounts, defaultAccount)
+	if err != nil {
+		return nil, err
+	}
+	p.clients = make(map[string]bool, len(clients))
+	for _, id := range clients {
+		if !api.ValidNodeID(id) || p.clients[id] {
+			return nil, errors.New("private_nodes: invalid or duplicate client ID")
+		}
+		p.clients[id] = true
+	}
+	for i, r := range p.rules {
+		if len(rules[i].Accounts) == 0 {
+			return nil, fmt.Errorf("private_nodes: rule %d needs explicit accounts", i)
+		}
+		for _, pr := range r.principals {
+			if pr.kind != principalNode || !p.clients[pr.value] {
+				return nil, fmt.Errorf("private_nodes: rule %d must name only enrolled nodes", i)
+			}
+		}
+	}
+	return p, nil
+}
+
+func (p *Policy) Private() bool { return p.clients != nil }
+
+// Admits checks enrollment before account and resource selection.
+func (p *Policy) Admits(id Identity) bool {
+	return !p.Private() || (!id.Expired && !id.Tagged() && p.clients[id.StableID])
 }
 
 type principalKind int
@@ -59,11 +96,12 @@ type principal struct {
 }
 
 type rule struct {
-	principals   []principal
-	accounts     []string
-	read         []pattern
-	items        []pattern
-	environments []string
+	principals       []principal
+	accounts         []string
+	read             []pattern
+	items            []pattern
+	environments     []string
+	environmentNames []*regexp.Regexp
 }
 
 // pattern is a list of segments. "*" matches exactly one segment and a final
@@ -84,7 +122,7 @@ func Compile(rules []Rule, accounts []string, defaultAccount string) (*Policy, e
 		if len(r.Principals) == 0 {
 			return nil, fmt.Errorf("rule %d: no principals", i)
 		}
-		if len(r.Read) == 0 && len(r.Items) == 0 && len(r.Environments) == 0 {
+		if len(r.Read) == 0 && len(r.Items) == 0 && len(r.Environments) == 0 && len(r.EnvironmentNames) == 0 {
 			return nil, fmt.Errorf("rule %d: no resource grants", i)
 		}
 		for _, a := range r.Accounts {
@@ -123,6 +161,19 @@ func Compile(rules []Rule, accounts []string, defaultAccount string) (*Policy, e
 			}
 			cr.environments = append(cr.environments, id)
 		}
+		for j, name := range r.EnvironmentNames {
+			if strings.TrimSpace(name) == "" || strings.ContainsRune(name, 0) {
+				return nil, fmt.Errorf("rule %d: invalid environment_names entry %d", i, j)
+			}
+			// Only * is special. It can span dots, including multiple
+			// components such as the provider and stage in a runtime name.
+			expr := strings.ReplaceAll(regexp.QuoteMeta(name), `\*`, ".*")
+			re, err := regexp.Compile(`(?s)\A` + expr + `\z`)
+			if err != nil {
+				return nil, fmt.Errorf("rule %d: invalid environment_names entry %d", i, j)
+			}
+			cr.environmentNames = append(cr.environmentNames, re)
+		}
 		p.rules = append(p.rules, cr)
 	}
 	return p, nil
@@ -154,15 +205,29 @@ func (p *Policy) AllowItem(id Identity, account, vault, item string) bool {
 	return false
 }
 
-// Environments returns the exact IDs granted to this caller in this account.
-// Discovery and direct reads use the same set, independent of vault patterns.
-func (p *Policy) Environments(id Identity, account string) map[string]bool {
-	grants := make(map[string]bool)
+// EnvironmentGrants combines the Environment rules for one caller and account.
+type EnvironmentGrants struct {
+	IDs   map[string]bool
+	names []*regexp.Regexp
+}
+
+func (g EnvironmentGrants) HasNames() bool { return len(g.names) != 0 }
+
+// Allows checks metadata from the broker's own account inventory.
+func (g EnvironmentGrants) Allows(env api.Environment) bool {
+	return g.IDs[env.ID] || slices.ContainsFunc(g.names, func(re *regexp.Regexp) bool {
+		return re.MatchString(env.Name)
+	})
+}
+
+func (p *Policy) Environments(id Identity, account string) EnvironmentGrants {
+	grants := EnvironmentGrants{IDs: make(map[string]bool)}
 	for _, cr := range p.rules {
 		if cr.matches(id, account) {
 			for _, env := range cr.environments {
-				grants[env] = true
+				grants.IDs[env] = true
 			}
+			grants.names = append(grants.names, cr.environmentNames...)
 		}
 	}
 	return grants

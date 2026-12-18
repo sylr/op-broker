@@ -22,9 +22,9 @@ func (s *Server) handleEnvironmentList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	grants := s.policy.Load().Environments(e.id, e.account)
+	grants := e.policy.Environments(e.id, e.account)
 	visible := []api.Environment{}
-	if len(grants) > 0 {
+	if len(grants.IDs) > 0 || grants.HasNames() {
 		envs, err := s.runner.EnvironmentList(ctx, account)
 		if err != nil {
 			code := runnerCode(err)
@@ -33,7 +33,7 @@ func (s *Server) handleEnvironmentList(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, env := range envs {
-			if grants[env.ID] {
+			if grants.Allows(env) {
 				visible = append(visible, env)
 			}
 		}
@@ -63,15 +63,24 @@ func (s *Server) handleEnvironmentSecrets(w http.ResponseWriter, r *http.Request
 		writeError(w, api.CodeBadRequest, nil)
 		return
 	}
-	if !s.policy.Load().Environments(e.id, e.account)[req.ID] {
+	grants := e.policy.Environments(e.id, e.account)
+	if !grants.IDs[req.ID] && !grants.HasNames() {
 		s.audit(e, "deny", api.CodeDenied)
 		writeError(w, api.CodeDenied, nil)
 		return
 	}
-	secrets, err := s.runner.EnvironmentSecrets(ctx, account, req.ID)
+	secrets, err := s.runner.EnvironmentSecrets(ctx, account, req.ID, grants.Allows)
 	if err != nil {
 		code := runnerCode(err)
-		s.audit(e, "error", code)
+		// A name grant must not reveal whether an ungranted ID exists.
+		if code == api.CodeNotFound && !grants.IDs[req.ID] {
+			code = api.CodeDenied
+		}
+		if code == api.CodeDenied {
+			s.audit(e, "deny", code)
+		} else {
+			s.audit(e, "error", code)
+		}
 		writeError(w, code, nil)
 		return
 	}

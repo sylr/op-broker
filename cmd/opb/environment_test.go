@@ -112,6 +112,37 @@ func TestEnvironmentList(t *testing.T) {
 	}
 }
 
+func grantEnvironmentNames(t *testing.T, srv *server.Server) {
+	t.Helper()
+	_, pol, err := config.Parse([]byte(`op:
+  accounts:
+    work: XXXXXXXXXXXXXXXXXXXXXXXXXX
+    other: YYYYYYYYYYYYYYYYYYYYYYYYYY
+  default_account: work
+rules:
+  - principals: ["node:demo"]
+    accounts: [work]
+    environment_names: ["connectivity.*.runtime"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetPolicy(pol)
+}
+
+func TestEnvironmentNameDiscovery(t *testing.T) {
+	const visible = `{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaa","name":"connectivity.demo.sandbox.runtime"}`
+	srv, url, calls := environmentServer(t, `echo '[`+visible+`,
+		{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbb","name":"connectivity.demo.sandbox.seed"},
+		{"id":"cccccccccccccccccccccccccc","name":"other.demo.sandbox.runtime"}]'`)
+	grantEnvironmentNames(t, srv)
+	out, _ := runEnvironment(t, url, 0, "environment", "list")
+	other, _ := runEnvironment(t, url, 0, "--account", "other", "environment", "list")
+	if out != "["+visible+"]\n" || other != "[]\n" || calls() != listArgs {
+		t.Fatalf("discovery: work %q, other %q, calls %q", out, other, calls())
+	}
+}
+
 const revealArgs = "environment secret list --account=" + envAccount + " --reveal --format=json -\n"
 const secrets = `[{"name":"DEMO_KEY","value":"  ` + envSentinel + `\n雪\t ","concealed":true},{"name":"EMPTY","value":"","concealed":false}]`
 
@@ -126,6 +157,39 @@ esac`)
 	out, _ := runEnvironment(t, url, 0, "--account", "work", "environment", "secret", "list", envID, "--reveal", "--format=json")
 	if out != secrets+"\n" || calls() != listArgs+revealArgs+listArgs {
 		t.Fatalf("out %q, calls %q", out, calls())
+	}
+}
+
+func TestEnvironmentNameReveal(t *testing.T) {
+	const allowed = `[{"id":"` + envID + `","name":"connectivity.demo.test.runtime"}]`
+	const denied = `[{"id":"` + envID + `","name":"connectivity.demo.test.seed"}]`
+	const readCalls = listArgs + revealArgs + listArgs
+	for _, tt := range []struct {
+		name, before, after, wantCalls string
+		exit                           int
+	}{
+		{"allowed without discovery", allowed, allowed, readCalls, 0},
+		{"renamed before reveal", denied, denied, listArgs, 2},
+		{"renamed during reveal", allowed, denied, readCalls, 2},
+		{"unknown ID", "[]", "[]", listArgs, 2},
+		{"removed during reveal", allowed, "[]", readCalls, 2},
+		{"name collides with ID", `[{"id":"` + envID + `","name":"connectivity.demo.test.runtime"},{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbb","name":"` + envID + `"}]`, "", listArgs, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, url, calls := environmentServer(t, `if [ "$2" = secret ]; then
+  read -r input
+  [ "$input" = '{"id":"`+envID+`"}' ] || exit 1
+  : >"$HOME/read"
+  printf '%s' '`+secrets+`'
+elif [ -f "$HOME/read" ]; then echo '`+tt.after+`'
+else echo '`+tt.before+`'
+fi`)
+			grantEnvironmentNames(t, srv)
+			out, _ := runEnvironment(t, url, tt.exit, "environment", "secret", "list", envID, "--reveal")
+			if (tt.exit == 0 && out != secrets+"\n") || calls() != tt.wantCalls {
+				t.Fatalf("unexpected result or op calls: %q", calls())
+			}
+		})
 	}
 }
 
