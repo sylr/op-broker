@@ -1,0 +1,9 @@
+# Trusted single-user client only. Keep shared system nodes blocked.
+hostname: op-broker
+listen: ":80"
+log_file: ~/Library/Logs/op-broker.log
+op:
+  path: /opt/homebrew/bin/op
+  accounts:
+    work: XXXXXXXXXXXXXXXXXXXXXXXXXX
+rules: []
