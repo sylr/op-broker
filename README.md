@@ -345,8 +345,12 @@ passes `{"id":"…"}` on stdin to `op environment secret list -`. It checks
 the inventory before and after the read, rejecting missing or duplicate
 IDs and case-insensitive collisions with another Environment's name.
 Both checks must authorize the requested ID using the name from that
-inventory and the request's policy snapshot. A prior list is optional.
-These are separate snapshots. Secrets carry no parent ID, so the broker
+inventory and the request's policy snapshot. The check before the read
+may use an inventory listed in the last 30 seconds by any request on the
+same account, which saves one `op` call (about 2 seconds) per read; if
+that cached inventory refuses the request, a fresh one decides. The check
+after the read always lists a fresh inventory. Policy is never cached. A
+prior list is optional. Secrets carry no parent ID, so the broker
 relies on `op` honoring the ID and cannot detect transient changes between checks.
 
 ## Access rules

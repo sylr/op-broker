@@ -61,6 +61,11 @@ type Exec struct {
 
 	sem     chan struct{}
 	waiting atomic.Int32
+
+	// inventories caches Environment inventories by account. Guarded by
+	// the queue slot.
+	inventories map[string]cachedInventory
+	now         func() time.Time
 }
 
 // NewExec returns a runner using the op binary at path. Each invocation is
@@ -71,6 +76,7 @@ func NewExec(path string, timeout time.Duration) *Exec {
 		timeout: timeout,
 		env:     BuildEnv(os.Getenv),
 		sem:     make(chan struct{}, 1),
+		now:     time.Now,
 	}
 }
 
