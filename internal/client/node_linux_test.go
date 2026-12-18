@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"net"
@@ -89,6 +90,20 @@ func TestStateIsolation(t *testing.T) {
 	t.Setenv("TS_AUTHKEY", "synthetic-only")
 	if _, err := OpenPrivate(t.Context(), "demo", c, false); err == nil || !strings.Contains(err.Error(), "TS_AUTHKEY") || strings.Contains(err.Error(), "synthetic-only") {
 		t.Fatalf("ambient credentials: %v", err)
+	}
+}
+
+func TestStateFollowsRootSymlinks(t *testing.T) {
+	isolatedNodeEnv(t)
+	// /lib -> usr/lib on merged-/usr systems stands in for /home -> /var/home.
+	info, err := os.Lstat("/lib")
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 || !rootOwned(info) {
+		t.Skip("/lib is not a root-owned symlink here")
+	}
+	t.Setenv("XDG_STATE_HOME", "/lib/op-broker-test-absent")
+	c := Context{Server: "https://broker.example.ts.net", Broker: "node:nB", TSNet: &TSNetConfig{Hostname: "client"}}
+	if _, err := lockState("demo", c, false); !errors.Is(err, errLogin) {
+		t.Fatalf("root-owned parent symlink: got %v, want errLogin", err)
 	}
 }
 

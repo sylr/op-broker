@@ -31,10 +31,26 @@ func lockState(name string, c Context, create bool) (*os.File, error) {
 	path := filepath.Join(base, "op-broker", fmt.Sprintf("%x", key))
 	// Check each parent before creating or trusting anything under it. A
 	// foreign user cannot replace entries in a trusted sticky parent like /tmp.
-	dir := "/"
-	for part := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
+	// A root-owned symlink among the parents (/home -> /var/home on Fedora
+	// Atomic) is resolved, and the walk restarts to check its target.
+	dir, rest := "/", strings.TrimPrefix(path, "/")
+	for hops := 0; rest != ""; {
+		var part string
+		part, rest, _ = strings.Cut(rest, "/")
 		dir = filepath.Join(dir, part)
 		info, err := os.Lstat(dir)
+		if err == nil && info.Mode()&fs.ModeSymlink != 0 && rest != "" && rootOwned(info) {
+			if hops++; hops > 8 {
+				return nil, fmt.Errorf("too many symlinks above private node directory %s", path)
+			}
+			target, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				return nil, err
+			}
+			path = filepath.Join(target, rest)
+			dir, rest = "/", strings.TrimPrefix(path, "/")
+			continue
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			if !create {
 				return nil, errLogin
@@ -80,6 +96,11 @@ func lockState(name string, c Context, create bool) (*os.File, error) {
 		return nil, err
 	}
 	return f, nil
+}
+
+func rootOwned(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0
 }
 
 func ownerOnly(fi os.FileInfo) bool {
